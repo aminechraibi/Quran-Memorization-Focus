@@ -28,6 +28,9 @@ interface QuranDao {
   @Query("SELECT * FROM ayahs ORDER BY id ASC")
   fun getAllAyahs(): Flow<List<AyahEntity>>
 
+  @Query("SELECT * FROM ayahs ORDER BY id ASC")
+  suspend fun getAllAyahsSync(): List<AyahEntity>
+
   @Query("SELECT COUNT(*) FROM ayahs")
   suspend fun getAyahsCount(): Int
 
@@ -63,6 +66,9 @@ interface QuranDao {
 
   @Query("DELETE FROM ayahs WHERE textArabic = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ' AND NOT (surahNumber = 1 AND ayahNumberInSurah = 1) AND NOT (surahNumber = 27 AND ayahNumberInSurah = 30)")
   suspend fun deleteCorruptedAyahs()
+
+  @Query("UPDATE ayahs SET isCompleted = :completed, repetitionCount = :repetitionCount, lastReviewedTimestamp = :timestamp WHERE id = :id")
+  suspend fun updateAyahProgress(id: Int, completed: Boolean, repetitionCount: Int, timestamp: Long)
 
   @Query("SELECT COUNT(*) FROM ayahs WHERE surahNumber = :surahNumber")
   suspend fun getAyahsCountForSurah(surahNumber: Int): Int

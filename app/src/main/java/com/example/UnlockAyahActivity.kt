@@ -64,6 +64,8 @@ class UnlockAyahActivity : ComponentActivity() {
           onPreviousClicked = { viewModel.previousAyah() },
           onNextClicked = { viewModel.nextAyah() },
           onToggleAudio = { viewModel.toggleAudioPlayback() },
+          onSelectAudioStartVerse = { viewModel.selectAudioStartVerse(it) },
+          onToggleRepeatSingleVerse = { viewModel.toggleAudioRepeatSingleVerse() },
           onReplayAudio = { viewModel.replayAudio() },
           onSeekAudio = { viewModel.seekAudio(it) },
           onDismiss = { dismissUnlockActivity() }
@@ -97,7 +99,12 @@ class UnlockAyahActivity : ComponentActivity() {
     viewModel.pauseAudio()
     moveTaskToBack(true)
     finishAndRemoveTask()
-    overridePendingTransition(0, android.R.anim.fade_out)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, android.R.anim.fade_out)
+    } else {
+      @Suppress("DEPRECATION")
+      overridePendingTransition(0, android.R.anim.fade_out)
+    }
   }
 
   override fun onDestroy() {

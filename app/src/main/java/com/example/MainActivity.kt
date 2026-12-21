@@ -1,8 +1,8 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,20 +12,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Insights
-import androidx.compose.material.icons.filled.LibraryBooks
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -35,31 +32,31 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.preferences.AppThemeMode
 import com.example.service.UnlockMonitorService
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.MemorizeUnlockScreen
 import com.example.ui.screens.ProgressScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SurahListScreen
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.QuranMemorizerTheme
 import com.example.viewmodel.QuranViewModel
 
 sealed class AppTab(val index: Int, val title: String, val icon: ImageVector) {
-  object Home : AppTab(0, "Memorize", Icons.Default.MenuBook)
-  object Surahs : AppTab(1, "Quran", Icons.Default.LibraryBooks)
+  object Home : AppTab(0, "Memorize", Icons.AutoMirrored.Filled.MenuBook)
+  object Surahs : AppTab(1, "Quran", Icons.AutoMirrored.Filled.LibraryBooks)
   object Progress : AppTab(2, "Progress", Icons.Default.Insights)
   object Settings : AppTab(3, "Settings", Icons.Default.Settings)
 }
@@ -76,7 +73,24 @@ class MainActivity : ComponentActivity() {
     UnlockMonitorService.startService(this)
 
     setContent {
-      QuranMemorizerTheme {
+      val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      val isDarkTheme = when (uiState.themeMode) {
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+      }
+
+      val view = LocalView.current
+      if (!view.isInEditMode) {
+        SideEffect {
+          val window = (view.context as? Activity)?.window ?: return@SideEffect
+          val controller = WindowCompat.getInsetsController(window, view)
+          controller.isAppearanceLightStatusBars = !isDarkTheme
+          controller.isAppearanceLightNavigationBars = !isDarkTheme
+        }
+      }
+
+      QuranMemorizerTheme(darkTheme = isDarkTheme) {
         QuranAppContent(viewModel = viewModel)
       }
     }
@@ -85,9 +99,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun QuranAppContent(viewModel: QuranViewModel) {
-  val context = androidx.compose.ui.platform.LocalContext.current
+  val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-  val allAyahs by (viewModel.getApplication<QuranApplication>()).repository.allAyahs.collectAsStateWithLifecycle(initialValue = emptyList())
+  val allAyahs by (viewModel.getApplication<QuranApplication>()).repository.allAyahs
+    .collectAsStateWithLifecycle(initialValue = emptyList())
 
   var currentTab by remember { mutableIntStateOf(0) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -129,6 +144,7 @@ fun QuranAppContent(viewModel: QuranViewModel) {
       snackbarHost = { SnackbarHost(snackbarHostState) },
       bottomBar = {
         NavigationBar(
+          containerColor = MaterialTheme.colorScheme.surface,
           modifier = Modifier.testTag("main_navigation_bar")
         ) {
           val tabs = listOf(AppTab.Home, AppTab.Surahs, AppTab.Progress, AppTab.Settings)
@@ -137,12 +153,14 @@ fun QuranAppContent(viewModel: QuranViewModel) {
               selected = currentTab == tab.index,
               onClick = { currentTab = tab.index },
               icon = { Icon(tab.icon, contentDescription = tab.title) },
-              label = { Text(tab.title, fontSize = 11.sp) },
+              label = { Text(tab.title, fontSize = 11.sp, maxLines = 1) },
               modifier = Modifier.testTag("nav_tab_${tab.title.lowercase()}"),
               colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = EmeraldPrimary,
-                selectedTextColor = EmeraldPrimary,
-                indicatorColor = EmeraldPrimary.copy(alpha = 0.15f)
+                selectedIconColor = MaterialTheme.colorScheme.primary,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
               )
             )
           }
@@ -192,8 +210,10 @@ fun QuranAppContent(viewModel: QuranViewModel) {
 
           3 -> SettingsScreen(
             settings = uiState.settings,
+            themeMode = uiState.themeMode,
             cacheSizeFormatted = uiState.cacheSizeFormatted,
             cachedCount = uiState.cachedAyahsCount,
+            onThemeModeChanged = { viewModel.setThemeMode(it) },
             onUnlockEnabledChanged = { viewModel.setUnlockEnabled(it) },
             onCooldownChanged = { viewModel.setCooldownMinutes(it) },
             onReciterChanged = { viewModel.setSelectedReciter(it) },
@@ -206,6 +226,10 @@ fun QuranAppContent(viewModel: QuranViewModel) {
             onVerseJumpStepChanged = { viewModel.setVerseJumpStep(it) },
             onClearCache = { viewModel.clearAudioCache() },
             onRefreshCache = { viewModel.refreshCacheInfo() },
+            onExportBackupJson = { viewModel.exportBackupJson() },
+            onImportBackupJson = { viewModel.importBackupJson(it) },
+            onClearAllData = { viewModel.clearAllUserData() },
+            onShowMessage = { viewModel.showMessage(it) },
             onLaunchTestUnlock = launchUnlockScreen
           )
         }

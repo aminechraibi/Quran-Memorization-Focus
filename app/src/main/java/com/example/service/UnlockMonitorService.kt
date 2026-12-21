@@ -89,7 +89,7 @@ class UnlockMonitorService : Service() {
         startActivity(unlockIntent)
         directStarted = true
       } catch (e: Exception) {
-        e.printStackTrace()
+        com.example.diagnostics.AppLogger.warn("UnlockMonitorService", "Direct UnlockAyahActivity launch blocked; falling back to notification", e)
       }
 
       // If overlay permission is not granted or direct start failed, post high-priority full-screen alert

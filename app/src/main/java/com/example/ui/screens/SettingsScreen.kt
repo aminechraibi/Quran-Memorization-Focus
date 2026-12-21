@@ -1,38 +1,58 @@
 package com.example.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cached
+import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,12 +61,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -54,32 +72,44 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.local.UserSettingsEntity
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.GoldLight
-import com.example.ui.theme.GoldPrimary
+import com.example.data.preferences.AppThemeMode
+import com.example.diagnostics.AppLogger
+import com.example.ui.components.CompactStepper
+import com.example.ui.components.OptionChip
+import com.example.ui.components.SettingsSectionHeader
 import com.example.ui.theme.SuccessGreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+private const val SUPPORT_KOFI_URL = "https://ko-fi.com/P5P21ZQGK2"
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
   settings: UserSettingsEntity,
+  themeMode: AppThemeMode = AppThemeMode.LIGHT,
   cacheSizeFormatted: String,
   cachedCount: Int,
+  onThemeModeChanged: (AppThemeMode) -> Unit = {},
   onUnlockEnabledChanged: (Boolean) -> Unit,
   onCooldownChanged: (Int) -> Unit,
   onReciterChanged: (String) -> Unit,
@@ -92,14 +122,93 @@ fun SettingsScreen(
   onVerseJumpStepChanged: (Int) -> Unit = {},
   onClearCache: () -> Unit,
   onRefreshCache: () -> Unit,
+  onExportBackupJson: suspend () -> String = { "{}" },
+  onImportBackupJson: (String) -> Unit = {},
+  onClearAllData: () -> Unit = {},
+  onShowMessage: (String) -> Unit = {},
   onLaunchTestUnlock: () -> Unit
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val diagnostics by AppLogger.summaryFlow.collectAsStateWithLifecycle()
+
+  var showClearCacheDialog by remember { mutableStateOf(false) }
+  var showClearDataDialog by remember { mutableStateOf(false) }
+  var showDiagnosticsDialog by remember { mutableStateOf(false) }
+  var showClearLogsDialog by remember { mutableStateOf(false) }
 
   val canDrawOverlays = remember {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       Settings.canDrawOverlays(context)
     } else true
+  }
+
+  val appInfo = remember(context) {
+    readAppPackageInfo(context)
+  }
+
+  // Storage Access Framework launchers for JSON Backup & Restore
+  val exportBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json")
+  ) { uri ->
+    if (uri != null) {
+      scope.launch {
+        try {
+          val json = onExportBackupJson()
+          withContext(Dispatchers.IO) {
+            context.contentResolver.openOutputStream(uri)?.use { stream ->
+              stream.write(json.toByteArray(Charsets.UTF_8))
+            } ?: error("Unable to open destination file.")
+          }
+          onShowMessage("Backup exported successfully")
+        } catch (e: Exception) {
+          AppLogger.error("BackupExport", "Failed to export backup JSON", e)
+          onShowMessage("Backup export failed: ${e.localizedMessage}")
+        }
+      }
+    }
+  }
+
+  val importBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri ->
+    if (uri != null) {
+      scope.launch {
+        try {
+          val raw = withContext(Dispatchers.IO) {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+              stream.bufferedReader(Charsets.UTF_8).readText()
+            } ?: error("Unable to open selected file.")
+          }
+          onImportBackupJson(raw)
+        } catch (e: Exception) {
+          AppLogger.error("BackupImport", "Failed to read backup file", e)
+          onShowMessage("Could not read backup file: ${e.localizedMessage}")
+        }
+      }
+    }
+  }
+
+  // SAF launcher for Diagnostics export
+  val exportLogsLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("text/plain")
+  ) { uri ->
+    if (uri != null) {
+      scope.launch {
+        try {
+          val report = AppLogger.getFormattedReportNow()
+          withContext(Dispatchers.IO) {
+            context.contentResolver.openOutputStream(uri)?.use { stream ->
+              stream.write(report.toByteArray(Charsets.UTF_8))
+            } ?: error("Unable to open destination file.")
+          }
+          onShowMessage("Diagnostics exported")
+        } catch (e: Exception) {
+          AppLogger.error("Diagnostics", "Failed to export diagnostics report", e)
+          onShowMessage("Export failed: ${e.localizedMessage}")
+        }
+      }
+    }
   }
 
   LazyColumn(
@@ -108,7 +217,7 @@ fun SettingsScreen(
       .background(MaterialTheme.colorScheme.background)
       .padding(horizontal = 16.dp),
     contentPadding = PaddingValues(top = 16.dp, bottom = 100.dp),
-    verticalArrangement = Arrangement.spacedBy(16.dp)
+    verticalArrangement = Arrangement.spacedBy(14.dp)
   ) {
     item {
       Text(
@@ -118,9 +227,9 @@ fun SettingsScreen(
         color = MaterialTheme.colorScheme.onBackground
       )
       Text(
-        text = "Customize unlock behavior, recitation, and offline caching",
+        text = "Customize theme, unlock behavior, recitation, backups, and diagnostics",
         fontSize = 13.sp,
-        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
+        color = MaterialTheme.colorScheme.onSurfaceVariant
       )
     }
 
@@ -129,8 +238,8 @@ fun SettingsScreen(
       Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
       ) {
         Row(
           modifier = Modifier
@@ -147,20 +256,63 @@ fun SettingsScreen(
               color = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Text(
-              text = "Preview the interactive unlock overlay right now without locking your device.",
+              text = "Preview the unlock screen right now without locking your device.",
               fontSize = 12.sp,
-              color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+              color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
             )
           }
           Spacer(modifier = Modifier.width(12.dp))
           Button(
             onClick = onLaunchTestUnlock,
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary
+            )
           ) {
             Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Test")
+            Text("Test", maxLines = 1)
+          }
+        }
+      }
+    }
+
+    // Theme Selector (Light default, Dark, System)
+    item {
+      SettingsSectionHeader(title = "Appearance", icon = Icons.Default.Palette)
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+      ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+          Text(
+            text = "App Theme",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Text(
+            text = "Default is Light. Stored locally with Jetpack DataStore.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Spacer(modifier = Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            AppThemeMode.entries.forEach { mode ->
+              OptionChip(
+                label = mode.label,
+                selected = themeMode == mode,
+                onClick = { onThemeModeChanged(mode) },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("theme_option_${mode.name.lowercase()}")
+              )
+            }
           }
         }
       }
@@ -175,7 +327,6 @@ fun SettingsScreen(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
-          // Toggle Automatic Display
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -185,86 +336,70 @@ fun SettingsScreen(
               Text(
                 text = "Show on Phone Unlock",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface
               )
               Text(
                 text = "Launches current Ayah when phone is unlocked",
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
+            Spacer(modifier = Modifier.width(12.dp))
             Switch(
               checked = settings.unlockDisplayEnabled,
               onCheckedChange = onUnlockEnabledChanged,
               modifier = Modifier.testTag("toggle_unlock_display_switch"),
-              colors = SwitchDefaults.colors(checkedThumbColor = EmeraldPrimary)
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary
+              )
             )
           }
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
 
-          // Cooldown Period Selector
           Text(
             text = "Cooldown Interval",
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface
           )
           Text(
             text = "Prevents repeated interruptions if unlocking rapidly",
             fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
           )
 
           Spacer(modifier = Modifier.height(10.dp))
 
-          val cooldownOptions = listOf(
-            0 to "Every unlock",
-            1 to "1 min",
-            5 to "5 min",
-            15 to "15 min",
-            30 to "30 min",
-            60 to "1 hour"
+          val cooldownRows = listOf(
+            listOf(0 to "Every unlock", 1 to "1 min"),
+            listOf(5 to "5 min", 15 to "15 min"),
+            listOf(30 to "30 min", 60 to "1 hour")
           )
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
-            cooldownOptions.take(3).forEach { (minutes, label) ->
-              FilterChip(
-                selected = settings.cooldownMinutes == minutes,
-                onClick = { onCooldownChanged(minutes) },
-                label = { Text(label, fontSize = 11.sp) },
-                modifier = Modifier.weight(1f),
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = EmeraldPrimary,
-                  selectedLabelColor = Color.White
-                )
-              )
-            }
-          }
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
-            cooldownOptions.drop(3).forEach { (minutes, label) ->
-              FilterChip(
-                selected = settings.cooldownMinutes == minutes,
-                onClick = { onCooldownChanged(minutes) },
-                label = { Text(label, fontSize = 11.sp) },
-                modifier = Modifier.weight(1f),
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = EmeraldPrimary,
-                  selectedLabelColor = Color.White
-                )
-              )
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            cooldownRows.forEach { rowItems ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                rowItems.forEach { (minutes, label) ->
+                  OptionChip(
+                    label = label,
+                    selected = settings.cooldownMinutes == minutes,
+                    onClick = { onCooldownChanged(minutes) },
+                    modifier = Modifier.weight(1f)
+                  )
+                }
+              }
             }
           }
         }
       }
     }
 
-    // Verses Display & Progression Section
+    // 2. Verses Display & Progression Section (Fixed stepper icons & non-wrapping chips!)
     item {
       SettingsSectionHeader(title = "Verses Display & Progression", icon = Icons.Default.Tune)
       Card(
@@ -273,7 +408,6 @@ fun SettingsScreen(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
-          // Verses count
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -283,59 +417,44 @@ fun SettingsScreen(
               Text(
                 text = "Verses Shown Together",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface
               )
               Text(
-                text = "Number of consecutive verses displayed on unlock (1 to 10)",
+                text = "Consecutive verses displayed on unlock (1 to 10)",
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              androidx.compose.material3.IconButton(
-                onClick = { if (settings.versesCount > 1) onVersesCountChanged(settings.versesCount - 1) },
-                modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-              ) {
-                Icon(Icons.Default.Tune, contentDescription = "Decrease", modifier = Modifier.size(16.dp))
-              }
-              Text(
-                text = "${settings.versesCount}",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = EmeraldPrimary,
-                modifier = Modifier.padding(horizontal = 8.dp)
-              )
-              androidx.compose.material3.IconButton(
-                onClick = { if (settings.versesCount < 10) onVersesCountChanged(settings.versesCount + 1) },
-                modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-              ) {
-                Icon(Icons.Default.Tune, contentDescription = "Increase", modifier = Modifier.size(16.dp))
-              }
-            }
+            Spacer(modifier = Modifier.width(8.dp))
+            CompactStepper(
+              valueText = "${settings.versesCount}",
+              onDecrement = { if (settings.versesCount > 1) onVersesCountChanged(settings.versesCount - 1) },
+              onIncrement = { if (settings.versesCount < 10) onVersesCountChanged(settings.versesCount + 1) },
+              decrementEnabled = settings.versesCount > 1,
+              incrementEnabled = settings.versesCount < 10,
+              decrementDescription = "Decrease verses shown",
+              incrementDescription = "Increase verses shown"
+            )
           }
 
           Spacer(modifier = Modifier.height(10.dp))
-          Row(
+          FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             listOf(1, 2, 3, 5, 7, 10).forEach { count ->
-              FilterChip(
+              OptionChip(
+                label = "${count}v",
                 selected = settings.versesCount == count,
-                onClick = { onVersesCountChanged(count) },
-                label = { Text("${count}v", fontSize = 11.sp) },
-                modifier = Modifier.weight(1f),
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = EmeraldPrimary,
-                  selectedLabelColor = Color.White
-                )
+                onClick = { onVersesCountChanged(count) }
               )
             }
           }
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
 
-          // Progression jump step
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -345,65 +464,54 @@ fun SettingsScreen(
               Text(
                 text = "Progression Jump Step",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface
               )
               Text(
                 text = if (settings.versesCount > 1) {
-                  "When clicking Next/Prev or unlocking, advance by this many verses (Max: ${settings.versesCount})"
+                  "Advance by this many verses on Next/Prev or unlock (Max: ${settings.versesCount})"
                 } else {
                   "Advances by 1 verse on each progression"
                 },
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
             if (settings.versesCount > 1) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.IconButton(
-                  onClick = { if (settings.verseJumpStep > 1) onVerseJumpStepChanged(settings.verseJumpStep - 1) },
-                  modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                  Icon(Icons.Default.Tune, contentDescription = "Decrease jump", modifier = Modifier.size(16.dp))
-                }
-                Text(
-                  text = "+${settings.verseJumpStep}",
-                  fontSize = 15.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = EmeraldPrimary,
-                  modifier = Modifier.padding(horizontal = 8.dp)
-                )
-                androidx.compose.material3.IconButton(
-                  onClick = { if (settings.verseJumpStep < settings.versesCount) onVerseJumpStepChanged(settings.verseJumpStep + 1) },
-                  modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                  Icon(Icons.Default.Tune, contentDescription = "Increase jump", modifier = Modifier.size(16.dp))
-                }
-              }
+              Spacer(modifier = Modifier.width(8.dp))
+              CompactStepper(
+                valueText = "+${settings.verseJumpStep}",
+                onDecrement = { if (settings.verseJumpStep > 1) onVerseJumpStepChanged(settings.verseJumpStep - 1) },
+                onIncrement = { if (settings.verseJumpStep < settings.versesCount) onVerseJumpStepChanged(settings.verseJumpStep + 1) },
+                decrementEnabled = settings.verseJumpStep > 1,
+                incrementEnabled = settings.verseJumpStep < settings.versesCount,
+                decrementDescription = "Decrease jump step",
+                incrementDescription = "Increase jump step",
+                valueColor = MaterialTheme.colorScheme.secondary
+              )
             }
           }
 
           if (settings.versesCount > 1) {
             Spacer(modifier = Modifier.height(10.dp))
             val maxChips = minOf(settings.versesCount, 5)
-            Row(
+            FlowRow(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               (1..maxChips).forEach { step ->
                 val label = when (step) {
-                  1 -> "1 (Rolling)"
-                  settings.versesCount -> "$step (Next block)"
+                  1 -> "1 • Rolling"
+                  settings.versesCount -> "$step • Next block"
                   else -> "Skip $step"
                 }
-                FilterChip(
+                OptionChip(
+                  label = label,
                   selected = settings.verseJumpStep == step,
                   onClick = { onVerseJumpStepChanged(step) },
-                  label = { Text(label, fontSize = 10.sp) },
-                  modifier = Modifier.weight(1f),
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = EmeraldPrimary,
-                    selectedLabelColor = Color.White
-                  )
+                  selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                  selectedContentColor = MaterialTheme.colorScheme.onSecondary
                 )
               }
             }
@@ -412,7 +520,7 @@ fun SettingsScreen(
       }
     }
 
-    // 2. Android Reliability & Background Permissions Guidance
+    // 3. Reliability & Permissions
     item {
       SettingsSectionHeader(title = "Reliability & Permissions", icon = Icons.Default.Security)
       Card(
@@ -428,10 +536,10 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.primary
           )
           Text(
-            text = "Modern Android limits background activity launches. To allow the full-screen Ayah to pop up seamlessly upon unlock, please grant 'Display over other apps'. A high-priority full-screen notification fallback is also active.",
+            text = "To let the Ayah screen open seamlessly upon unlock, grant 'Display over other apps'. A full-screen notification fallback is also active.",
             fontSize = 12.sp,
             lineHeight = 17.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
           )
 
           Spacer(modifier = Modifier.height(12.dp))
@@ -441,29 +549,36 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = "Display Over Other Apps",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface
               )
               Text(
-                text = if (canDrawOverlays) "Permission Granted ✓" else "Permission Required for overlay popup",
+                text = if (canDrawOverlays) "Permission Granted" else "Required for automatic popup",
                 fontSize = 11.sp,
                 color = if (canDrawOverlays) SuccessGreen else MaterialTheme.colorScheme.error
               )
             }
 
             if (!canDrawOverlays && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+              Spacer(modifier = Modifier.width(8.dp))
               OutlinedButton(
                 onClick = {
-                  val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")
-                  )
-                  context.startActivity(intent)
+                  try {
+                    val intent = Intent(
+                      Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                      Uri.parse("package:${context.packageName}")
+                    )
+                    context.startActivity(intent)
+                  } catch (e: Exception) {
+                    AppLogger.warn("SettingsScreen", "Could not open overlay permission settings", e)
+                    onShowMessage("Could not open system overlay settings.")
+                  }
                 },
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(10.dp)
               ) {
                 Text("Enable", fontSize = 12.sp)
               }
@@ -472,29 +587,22 @@ fun SettingsScreen(
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Column {
-              Text(
-                text = "Battery Optimization",
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
-              )
-              Text(
-                text = "Set to 'Unrestricted' in App Info so unlock detection isn't terminated by OS battery saving.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-              )
-            }
-          }
+          Text(
+            text = "Battery Optimization",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Text(
+            text = "Set to 'Unrestricted' in App Info so unlock detection is not paused by battery saver.",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
         }
       }
     }
 
-    // 3. Audio & Reciter Settings
+    // 4. Audio & Reciter Settings
     item {
       SettingsSectionHeader(title = "Audio Recitation", icon = Icons.Default.GraphicEq)
       Card(
@@ -504,9 +612,10 @@ fun SettingsScreen(
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
           Text(
-            text = "Reciter (Quran Foundation / EveryAyah)",
+            text = "Reciter (EveryAyah)",
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface
           )
           Spacer(modifier = Modifier.height(6.dp))
 
@@ -517,7 +626,6 @@ fun SettingsScreen(
 
           Spacer(modifier = Modifier.height(14.dp))
 
-          // Autoplay on unlock
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -527,44 +635,49 @@ fun SettingsScreen(
               Text(
                 text = "Autoplay Audio on Unlock",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
               )
               Text(
-                text = "Immediately plays recitation when the unlock screen appears",
+                text = "Plays recitation automatically when the unlock screen appears",
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
+            Spacer(modifier = Modifier.width(12.dp))
             Switch(
               checked = settings.autoPlayAudioOnUnlock,
               onCheckedChange = onAutoPlayChanged,
-              colors = SwitchDefaults.colors(checkedThumbColor = EmeraldPrimary)
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary
+              )
             )
           }
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
 
-          // Repetition Goal
           Text(
             text = "Target Repetitions per Ayah: ${settings.repeatCountGoal}x",
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface
           )
           Slider(
-            value = settings.repeatCountGoal.toFloat(),
+            value = settings.repeatCountGoal.toFloat().coerceIn(1f, 20f),
             onValueChange = { onRepeatGoalChanged(it.toInt()) },
-            valueRange = 1f..15f,
-            steps = 13,
+            valueRange = 1f..20f,
             colors = SliderDefaults.colors(
-              thumbColor = GoldPrimary,
-              activeTrackColor = EmeraldPrimary
+              thumbColor = MaterialTheme.colorScheme.primary,
+              activeTrackColor = MaterialTheme.colorScheme.primary,
+              inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
             )
           )
         }
       }
     }
 
-    // 4. Display & Typography Settings
+    // 5. Display & Typography Settings
     item {
       SettingsSectionHeader(title = "Display & Reading", icon = Icons.Default.TextFields)
       Card(
@@ -576,16 +689,17 @@ fun SettingsScreen(
           Text(
             text = "Arabic Font Size: ${settings.arabicFontSizeSp} sp",
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface
           )
           Slider(
-            value = settings.arabicFontSizeSp.toFloat(),
+            value = settings.arabicFontSizeSp.toFloat().coerceIn(22f, 44f),
             onValueChange = { onFontSizeChanged(it.toInt()) },
-            valueRange = 22f..42f,
-            steps = 9,
+            valueRange = 22f..44f,
             colors = SliderDefaults.colors(
-              thumbColor = GoldPrimary,
-              activeTrackColor = EmeraldPrimary
+              thumbColor = MaterialTheme.colorScheme.primary,
+              activeTrackColor = MaterialTheme.colorScheme.primary,
+              inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
             )
           )
 
@@ -598,47 +712,71 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.primary
           )
           Text(
-            text = "Active for maximum focus during memorization. English translations are hidden across the unlock screen and main app.",
+            text = "Focuses on Arabic script during unlock review. Use the word-hide button on the memorization screen for random fill-in-the-blank practice.",
             fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp)
           )
         }
       }
     }
 
-    // 5. Offline Storage & Cache Section
+    // 6. Backup, Restore & Storage
     item {
-      SettingsSectionHeader(title = "Offline & Cache", icon = Icons.Default.Cached)
+      SettingsSectionHeader(title = "Backup, Restore & Storage", icon = Icons.Default.Backup)
       Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
           Text(
-            text = "Permanent Offline Window",
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
-          )
-          Text(
-            text = "The current Ayah and the surrounding 10 Ayahs are permanently kept in Room database and cached for 100% offline access.",
+            text = "Export or restore your memorization progress and preferences as JSON using Storage Access Framework. Backups never include credentials.",
             fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
           )
 
-          Spacer(modifier = Modifier.height(12.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            OutlinedButton(
+              onClick = { exportBackupLauncher.launch("quran-memorizer-backup.json") },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("export_backup_button"),
+              shape = RoundedCornerShape(12.dp)
+            ) {
+              Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Backup", fontSize = 12.sp, maxLines = 1)
+            }
+            OutlinedButton(
+              onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("import_backup_button"),
+              shape = RoundedCornerShape(12.dp)
+            ) {
+              Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Restore", fontSize = 12.sp, maxLines = 1)
+            }
+          }
+
+          HorizontalDivider()
 
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = "Audio Cache Size",
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
               )
               Text(
                 text = "$cacheSizeFormatted ($cachedCount files)",
@@ -647,36 +785,350 @@ fun SettingsScreen(
                 fontWeight = FontWeight.Bold
               )
             }
-
+            Spacer(modifier = Modifier.width(8.dp))
             OutlinedButton(
-              onClick = onClearCache,
+              onClick = { showClearCacheDialog = true },
+              shape = RoundedCornerShape(10.dp),
               colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
             ) {
               Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(modifier = Modifier.width(4.dp))
-              Text("Clear Cache", fontSize = 12.sp)
+              Text("Clear Cache", fontSize = 12.sp, maxLines = 1)
+            }
+          }
+
+          OutlinedButton(
+            onClick = { showClearDataDialog = true },
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("clear_all_data_button"),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f))
+          ) {
+            Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Clear All Local User Data", fontSize = 12.sp)
+          }
+        }
+      }
+    }
+
+    // 7. Diagnostics & Error Logs
+    item {
+      SettingsSectionHeader(title = "Diagnostics", icon = Icons.Default.BugReport)
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          val sizeKb = diagnostics.sizeBytes / 1024.0
+          Text(
+            text = "${diagnostics.entryCount} unique issues (${diagnostics.totalOccurrences} occurrences) • ${String.format("%.1f", sizeKb)} KB / 500 KB",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary
+          )
+          Text(
+            text = "Stores only deduplicated warnings, errors, crashes, and device info locally. Credentials and personal data are never logged.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            OutlinedButton(
+              onClick = { showDiagnosticsDialog = true },
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.testTag("view_logs_button")
+            ) {
+              Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("View", fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = {
+                copyTextToClipboard(context, "Quran Memorizer Diagnostics", AppLogger.getFormattedReportNow())
+                onShowMessage("Diagnostics copied to clipboard")
+              },
+              shape = RoundedCornerShape(10.dp)
+            ) {
+              Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Copy", fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = { exportLogsLauncher.launch("quran-memorizer-diagnostics.txt") },
+              shape = RoundedCornerShape(10.dp)
+            ) {
+              Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Export", fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = { shareText(context, "Quran Memorizer Diagnostics", AppLogger.getFormattedReportNow(), onShowMessage) },
+              shape = RoundedCornerShape(10.dp)
+            ) {
+              Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Share", fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = { showClearLogsDialog = true },
+              shape = RoundedCornerShape(10.dp),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+            ) {
+              Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Clear", fontSize = 12.sp)
             }
           }
         }
       }
     }
+
+    // 8. About (reads app name & versionName from PackageManager, NOT BuildConfig)
+    item {
+      SettingsSectionHeader(title = "About", icon = Icons.Default.Info)
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = appInfo.appName,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Text(
+            text = "Version ${appInfo.versionName} (Build ${appInfo.versionCode})",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Medium
+          )
+          Text(
+            text = "Memorize the Holy Quran upon phone unlock with authentic Uthmani text, random word occlusion, recitation playback controls, and offline caching.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Text(
+            text = "Quran text API: api.alquran.cloud • Audio recitations: EveryAyah",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+      }
+    }
+
+    // 9. Support Card (exact required copy & Ko-fi URL)
+    item {
+      SettingsSectionHeader(title = "Support", icon = Icons.Default.Coffee)
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Text(
+            text = "Support",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSecondaryContainer
+          )
+          Text(
+            text = "Found this useful? A coffee goes a long way ☕",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSecondaryContainer
+          )
+          Button(
+            onClick = { openExternalUrl(context, SUPPORT_KOFI_URL, onShowMessage) },
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.secondary,
+              contentColor = MaterialTheme.colorScheme.onSecondary
+            ),
+            modifier = Modifier.testTag("support_coffee_button")
+          ) {
+            Icon(Icons.Default.Coffee, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Buy Me a Coffee", fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
+  }
+
+  // Dialogs
+  if (showClearCacheDialog) {
+    AlertDialog(
+      onDismissRequest = { showClearCacheDialog = false },
+      title = { Text("Clear Audio Cache?") },
+      text = { Text("This removes downloaded MP3 recitation files. Your memorization progress and settings are kept.") },
+      confirmButton = {
+        Button(
+          onClick = {
+            onClearCache()
+            showClearCacheDialog = false
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+        ) { Text("Clear Cache") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearCacheDialog = false }) { Text("Cancel") }
+      }
+    )
+  }
+
+  if (showClearDataDialog) {
+    AlertDialog(
+      onDismissRequest = { showClearDataDialog = false },
+      icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+      title = { Text("Clear All Local Data?") },
+      text = { Text("This resets all memorization progress, repetition counters, preferences, theme choice, and cached audio. Export a JSON backup first if you want to keep your progress.") },
+      confirmButton = {
+        Button(
+          onClick = {
+            onClearAllData()
+            showClearDataDialog = false
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+        ) { Text("Clear Everything") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearDataDialog = false }) { Text("Cancel") }
+      }
+    )
+  }
+
+  if (showClearLogsDialog) {
+    AlertDialog(
+      onDismissRequest = { showClearLogsDialog = false },
+      title = { Text("Clear Diagnostic Logs?") },
+      text = { Text("Remove all locally stored warnings, errors, and crash entries?") },
+      confirmButton = {
+        Button(
+          onClick = {
+            scope.launch { AppLogger.clearLogs() }
+            showClearLogsDialog = false
+            onShowMessage("Diagnostics cleared")
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+        ) { Text("Clear Logs") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearLogsDialog = false }) { Text("Cancel") }
+      }
+    )
+  }
+
+  if (showDiagnosticsDialog) {
+    AlertDialog(
+      onDismissRequest = { showDiagnosticsDialog = false },
+      title = { Text("Diagnostic Report") },
+      text = {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 360.dp)
+            .verticalScroll(rememberScrollState())
+        ) {
+          Text(
+            text = diagnostics.formattedReport,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showDiagnosticsDialog = false }) { Text("Close") }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            copyTextToClipboard(context, "Quran Memorizer Diagnostics", diagnostics.formattedReport)
+            onShowMessage("Diagnostics copied")
+          }
+        ) { Text("Copy") }
+      }
+    )
   }
 }
 
-@Composable
-private fun SettingsSectionHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    modifier = Modifier.padding(vertical = 4.dp)
-  ) {
-    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-    Spacer(modifier = Modifier.width(8.dp))
-    Text(
-      text = title,
-      fontSize = 16.sp,
-      fontWeight = FontWeight.Bold,
-      color = MaterialTheme.colorScheme.onBackground
+private data class AppPackageDisplayInfo(
+  val appName: String,
+  val versionName: String,
+  val versionCode: Long
+)
+
+private fun readAppPackageInfo(context: Context): AppPackageDisplayInfo {
+  val appName = context.getString(R.string.app_name)
+  return try {
+    val pm = context.packageManager
+    val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+    } else {
+      @Suppress("DEPRECATION")
+      pm.getPackageInfo(context.packageName, 0)
+    }
+    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      info.longVersionCode
+    } else {
+      @Suppress("DEPRECATION")
+      info.versionCode.toLong()
+    }
+    AppPackageDisplayInfo(
+      appName = appName,
+      versionName = info.versionName ?: "unknown",
+      versionCode = code
     )
+  } catch (e: Exception) {
+    AppLogger.warn("SettingsScreen", "Failed reading PackageInfo", e)
+    AppPackageDisplayInfo(appName = appName, versionName = "unknown", versionCode = 0L)
+  }
+}
+
+private fun openExternalUrl(context: Context, url: String, onError: (String) -> Unit) {
+  try {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    context.startActivity(intent)
+  } catch (e: ActivityNotFoundException) {
+    onError("No browser app found to open link.")
+  } catch (e: Exception) {
+    AppLogger.warn("SettingsScreen", "Failed opening external URL", e)
+    onError("Could not open link.")
+  }
+}
+
+private fun copyTextToClipboard(context: Context, label: String, text: String) {
+  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+  clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+private fun shareText(context: Context, subject: String, text: String, onError: (String) -> Unit) {
+  try {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(Intent.EXTRA_SUBJECT, subject)
+      putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, subject))
+  } catch (e: Exception) {
+    AppLogger.warn("SettingsScreen", "Failed sharing diagnostics", e)
+    onError("No app available to share diagnostics.")
   }
 }
 
@@ -690,12 +1142,13 @@ private fun ReciterDropdown(
 
   val reciters = listOf(
     "Husary_128kbps" to "Mahmoud Khalil Al-Hussary (Murattal)",
-    "Husary_Muallim_128kbps" to "Mahmoud Khalil Al-Hussary (Mu'allim / Teaching)",
+    "Husary_Muallim_128kbps" to "Mahmoud Khalil Al-Hussary (Mu'allim)",
     "Alafasy_128kbps" to "Mishary Rashid Al-Afasy",
+    "Abdul_Basit_Murattal_192kbps" to "Abdul Basit (Murattal)",
     "Minshawy_Murattal_128kbps" to "Mohamed Siddiq El-Minshawi"
   )
 
-  val currentLabel = reciters.find { it.first == currentReciter }?.second ?: "Mahmoud Khalil Al-Hussary"
+  val currentLabel = reciters.find { it.first == currentReciter }?.second ?: "Mahmoud Khalil Al-Hussary (Murattal)"
 
   ExposedDropdownMenuBox(
     expanded = expanded,
@@ -705,9 +1158,10 @@ private fun ReciterDropdown(
       value = currentLabel,
       onValueChange = {},
       readOnly = true,
+      singleLine = true,
       trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
       modifier = Modifier
-        .menuAnchor()
+        .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
         .fillMaxWidth(),
       shape = RoundedCornerShape(12.dp)
     )

@@ -34,7 +34,7 @@ class QuranRepository(
       // 1. Purge any corrupted dummy bismillah records that were mistakenly inserted previously
       quranDao.deleteCorruptedAyahs()
     } catch (e: Exception) {
-      e.printStackTrace()
+      com.example.diagnostics.AppLogger.warn("QuranRepository", "Failed to purge corrupted ayah records", e)
     }
 
     val count = quranDao.getAyahsCount()
@@ -114,6 +114,27 @@ class QuranRepository(
   suspend fun resetAllProgress() = withContext(Dispatchers.IO) {
     quranDao.resetAllProgress()
     settingsDao.updateCurrentAyahId(1)
+  }
+
+  suspend fun getAllAyahsSync(): List<AyahEntity> = withContext(Dispatchers.IO) {
+    quranDao.getAllAyahsSync()
+  }
+
+  suspend fun restoreBackup(backup: com.example.data.backup.ValidatedBackup) = withContext(Dispatchers.IO) {
+    settingsDao.saveSettings(backup.settings)
+    quranDao.resetAllProgress()
+    for (item in backup.progress) {
+      if (quranDao.getAyahByIdSync(item.id) == null) {
+        val seed = QuranSeedData.initialAyahs.find { it.id == item.id }
+        if (seed != null) quranDao.insertAyah(seed)
+      }
+      quranDao.updateAyahProgress(
+        id = item.id,
+        completed = item.isCompleted,
+        repetitionCount = item.repetitionCount,
+        timestamp = item.lastReviewedTimestamp
+      )
+    }
   }
 
   suspend fun updateSettings(settings: UserSettingsEntity) = withContext(Dispatchers.IO) {
@@ -327,10 +348,11 @@ class QuranRepository(
         quranDao.insertAyahs(entities)
         true
       } else {
+        com.example.diagnostics.AppLogger.warn("QuranRepository", "Surah $surahNumber download failed: HTTP ${response.code()}")
         false
       }
     } catch (e: Exception) {
-      e.printStackTrace()
+      com.example.diagnostics.AppLogger.error("QuranRepository", "Error downloading Surah $surahNumber", e)
       false
     }
   }

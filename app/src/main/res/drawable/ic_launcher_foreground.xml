@@ -1,8 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_quran_logo"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Minimalist 4-point star emblem above the open spine -->
+    <path
+        android:fillColor="#F3C363"
+        android:pathData="M54,27 L56.1,31.9 L61,34 L56.1,36.1 L54,41 L51.9,36.1 L47,34 L51.9,31.9 Z" />
+
+    <!-- Minimalist Rihal wooden stand cross -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M41,77 L54,67.5 L67,77"
+        android:strokeWidth="3.2"
+        android:strokeColor="#D9A441"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Gold book binding / cover cradle -->
+    <path
+        android:fillColor="#F3C363"
+        android:pathData="M27,45.5 L30,45.5 L54,64 L78,45.5 L81,45.5 C82.1,45.5 83,46.4 83,47.5 L83,63.2 C83,64.2 82.3,65 81.4,65.2 L55.2,70.2 C54.4,70.35 53.6,70.35 52.8,70.2 L26.6,65.2 C25.7,65 25,64.2 25,63.2 L25,47.5 C25,46.4 25.9,45.5 27,45.5 Z" />
+
+    <!-- Left open cream page -->
+    <path
+        android:fillColor="#FFF8EB"
+        android:pathData="M30,41.5 C38,40.5 46,42.2 53,47.5 L53,65.5 C46,62.3 38.5,61 30.2,61.6 C29.5,61.65 29,61.1 29,60.4 L29,42.7 C29,42.1 29.4,41.58 30,41.5 Z" />
+
+    <!-- Right open cream page -->
+    <path
+        android:fillColor="#F7EEDB"
+        android:pathData="M78,41.5 C70,40.5 62,42.2 55,47.5 L55,65.5 C62,62.3 69.5,61 77.8,61.6 C78.5,61.65 79,61.1 79,60.4 L79,42.7 C79,42.1 78.6,41.58 78,41.5 Z" />
+
+    <!-- Subtle page lines left -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,48.5 C39,48.2 44,49.1 48.5,51.2"
+        android:strokeWidth="1.9"
+        android:strokeColor="#C9B48A"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,54.2 C39,53.9 44,54.8 48.5,56.9"
+        android:strokeWidth="1.9"
+        android:strokeColor="#C9B48A"
+        android:strokeLineCap="round" />
+
+    <!-- Subtle page lines right -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74,48.5 C69,48.2 64,49.1 59.5,51.2"
+        android:strokeWidth="1.9"
+        android:strokeColor="#C9B48A"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74,54.2 C69,53.9 64,54.8 59.5,56.9"
+        android:strokeWidth="1.9"
+        android:strokeColor="#C9B48A"
+        android:strokeLineCap="round" />
+
+    <!-- Center spine shadow -->
+    <path
+        android:fillColor="#0B281E"
+        android:pathData="M53.1,47.5 L54.9,47.5 L54.9,66.2 L53.1,66.2 Z" />
+</vector>

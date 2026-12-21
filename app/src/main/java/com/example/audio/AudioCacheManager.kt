@@ -50,7 +50,7 @@ class AudioCacheManager(private val context: Context) {
         }
         true
       } catch (e: Exception) {
-        e.printStackTrace()
+        com.example.diagnostics.AppLogger.warn("AudioCacheManager", "Failed to cache audio for $surah:$ayah ($reciter)", e)
         false
       }
     }

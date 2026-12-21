@@ -8,6 +8,8 @@ import android.os.Build
 import com.example.audio.AudioCacheManager
 import com.example.audio.QuranAudioPlayer
 import com.example.data.repository.QuranRepository
+import com.example.data.preferences.ThemePreferences
+import com.example.diagnostics.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,11 +24,15 @@ class QuranApplication : Application() {
     private set
   lateinit var audioPlayer: QuranAudioPlayer
     private set
+  lateinit var themePreferences: ThemePreferences
+    private set
 
   override fun onCreate() {
     super.onCreate()
+    AppLogger.init(this)
     createNotificationChannels()
 
+    themePreferences = ThemePreferences(this)
     audioCacheManager = AudioCacheManager(this)
     audioPlayer = QuranAudioPlayer(this, audioCacheManager)
     repository = QuranRepository.getInstance(this)

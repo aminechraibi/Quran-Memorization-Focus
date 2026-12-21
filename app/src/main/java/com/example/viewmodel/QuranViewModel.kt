@@ -18,10 +18,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+import com.example.data.backup.BackupImportResult
+import com.example.data.backup.BackupManager
+import com.example.data.preferences.AppThemeMode
+import com.example.data.preferences.ThemePreferences
+import com.example.diagnostics.AppLogger
+
 data class QuranUiState(
   val currentAyah: AyahEntity? = null,
   val currentAyahs: List<AyahEntity> = emptyList(),
   val settings: UserSettingsEntity = UserSettingsEntity(),
+  val themeMode: AppThemeMode = AppThemeMode.LIGHT,
   val completedCount: Int = 0,
   val totalRepetitions: Int = 0,
   val selectedSurahAyahs: List<AyahEntity> = emptyList(),
@@ -39,6 +46,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
   private val repository: QuranRepository = app.repository
   private val audioPlayer: QuranAudioPlayer = app.audioPlayer
   private val audioCacheManager = app.audioCacheManager
+  private val themePreferences: ThemePreferences = app.themePreferences
 
   private val _uiState = MutableStateFlow(
     QuranUiState(
@@ -86,6 +94,18 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       audioPlayer.playerState.collect { aState ->
         _uiState.update { it.copy(audioState = aState) }
+      }
+    }
+
+    viewModelScope.launch {
+      themePreferences.themeModeFlow.collect { mode ->
+        _uiState.update { it.copy(themeMode = mode) }
+      }
+    }
+
+    viewModelScope.launch {
+      themePreferences.repeatSingleVerseAudioFlow.collect { repeatSingle ->
+        audioPlayer.setRepeatSingleVerse(repeatSingle)
       }
     }
 
@@ -217,11 +237,41 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
   fun toggleAudioPlayback(ayah: AyahEntity? = null) {
     val reciter = uiState.value.settings.selectedReciter
     val currentAyahs = uiState.value.currentAyahs
+    val aState = uiState.value.audioState
     if (ayah == null && currentAyahs.size > 1) {
-      audioPlayer.togglePlaylist(currentAyahs, reciter)
+      audioPlayer.togglePlaylist(
+        ayahs = currentAyahs,
+        reciter = reciter,
+        startIndex = aState.selectedStartIndex,
+        repeatSingleVerse = aState.repeatSingleVerse
+      )
     } else {
       val targetAyah = ayah ?: uiState.value.currentAyah ?: return
       audioPlayer.togglePlayPause(targetAyah.surahNumber, targetAyah.ayahNumberInSurah, reciter)
+    }
+  }
+
+  fun selectAudioStartVerse(index: Int) {
+    val currentAyahs = uiState.value.currentAyahs
+    if (currentAyahs.isEmpty()) return
+    val safeIndex = index.coerceIn(0, currentAyahs.size - 1)
+    val wasPlaying = uiState.value.audioState.isPlaying
+    audioPlayer.setSelectedStartIndex(safeIndex, currentAyahs.size)
+    if (wasPlaying) {
+      audioPlayer.playAyahsFromIndex(
+        ayahs = currentAyahs,
+        startIndex = safeIndex,
+        reciter = uiState.value.settings.selectedReciter,
+        repeatSingleVerse = uiState.value.audioState.repeatSingleVerse
+      )
+    }
+  }
+
+  fun toggleAudioRepeatSingleVerse() {
+    val newRepeatSingle = !uiState.value.audioState.repeatSingleVerse
+    audioPlayer.setRepeatSingleVerse(newRepeatSingle)
+    viewModelScope.launch {
+      themePreferences.setRepeatSingleVerseAudio(newRepeatSingle)
     }
   }
 
@@ -243,6 +293,78 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setAudioSpeed(speed: Float) {
     audioPlayer.setPlaybackSpeed(speed)
+  }
+
+  fun setThemeMode(mode: AppThemeMode) {
+    viewModelScope.launch {
+      themePreferences.setThemeMode(mode)
+    }
+  }
+
+  suspend fun exportBackupJson(): String {
+    val state = uiState.value
+    val allAyahs = repository.getAllAyahsSync()
+    return BackupManager.exportToJson(
+      settings = state.settings,
+      themeMode = state.themeMode,
+      repeatSingleVerseAudio = state.audioState.repeatSingleVerse,
+      allAyahs = allAyahs
+    )
+  }
+
+  fun importBackupJson(rawJson: String) {
+    viewModelScope.launch {
+      when (val result = BackupManager.parseAndValidate(rawJson)) {
+        is BackupImportResult.Success -> {
+          val backup = result.backup
+          repository.restoreBackup(backup)
+          themePreferences.setThemeMode(backup.themeMode)
+          themePreferences.setRepeatSingleVerseAudio(backup.repeatSingleVerseAudio)
+          audioPlayer.setRepeatSingleVerse(backup.repeatSingleVerseAudio)
+          val count = backup.settings.versesCount.coerceIn(1, 10)
+          val ayahs = repository.getAyahsBlock(backup.settings.currentAyahId, count)
+          _uiState.update {
+            it.copy(
+              currentAyah = ayahs.firstOrNull(),
+              currentAyahs = ayahs,
+              themeMode = backup.themeMode,
+              userMessage = "Backup restored (${backup.progress.size} progress entries)"
+            )
+          }
+        }
+        is BackupImportResult.Error -> {
+          AppLogger.warn("BackupImport", "Invalid backup rejected: ${result.message}")
+          _uiState.update {
+            it.copy(userMessage = "Import failed: ${result.message}")
+          }
+        }
+      }
+    }
+  }
+
+  fun clearAllUserData() {
+    viewModelScope.launch {
+      repository.resetAllProgress()
+      repository.updateSettings(UserSettingsEntity())
+      themePreferences.resetPreferences()
+      audioCacheManager.clearAudioCache()
+      audioPlayer.release()
+      audioPlayer.setRepeatSingleVerse(false)
+      val firstAyahs = repository.getAyahsBlock(1, 1)
+      refreshCacheInfo()
+      _uiState.update {
+        it.copy(
+          currentAyah = firstAyahs.firstOrNull(),
+          currentAyahs = firstAyahs,
+          themeMode = AppThemeMode.LIGHT,
+          userMessage = "All local user data and cache cleared"
+        )
+      }
+    }
+  }
+
+  fun showMessage(message: String) {
+    _uiState.update { it.copy(userMessage = message) }
   }
 
   fun updateCurrentAyahRepetition(count: Int) {

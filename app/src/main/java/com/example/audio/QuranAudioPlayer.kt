@@ -4,10 +4,13 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
+import com.example.data.local.AyahEntity
 import com.example.data.local.QuranSeedData
+import com.example.diagnostics.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +27,8 @@ data class AudioPlayerState(
   val playbackSpeed: Float = 1.0f,
   val activeSurah: Int = 0,
   val activeAyah: Int = 0,
+  val selectedStartIndex: Int = 0,
+  val repeatSingleVerse: Boolean = false,
   val errorMessage: String? = null
 )
 
@@ -33,38 +38,91 @@ class QuranAudioPlayer(
 ) {
 
   private var mediaPlayer: MediaPlayer? = null
-  private val scope = CoroutineScope(Dispatchers.Main + Job())
+  private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
   private var progressTrackerJob: Job? = null
   private var currentPlaylist: List<Pair<Int, Int>> = emptyList()
   private var currentPlaylistIndex: Int = 0
   private var currentReciter: String = "Husary_128kbps"
+  private var lastPlayedFromPlaylist: Boolean = false
 
   private val _playerState = MutableStateFlow(AudioPlayerState())
   val playerState: StateFlow<AudioPlayerState> = _playerState.asStateFlow()
 
-  fun playAyahsSequence(ayahs: List<com.example.data.local.AyahEntity>, reciter: String) {
-    if (ayahs.isEmpty()) return
-    currentPlaylist = ayahs.map { it.surahNumber to it.ayahNumberInSurah }
-    currentPlaylistIndex = 0
-    currentReciter = reciter
-    val first = currentPlaylist.first()
-    playAyah(first.first, first.second, reciter)
+  fun setRepeatSingleVerse(repeatSingle: Boolean) {
+    _playerState.update { it.copy(repeatSingleVerse = repeatSingle) }
   }
 
-  fun togglePlaylist(ayahs: List<com.example.data.local.AyahEntity>, reciter: String) {
+  fun setSelectedStartIndex(index: Int, maxSize: Int) {
+    val safeIndex = if (maxSize <= 0) 0 else index.coerceIn(0, maxSize - 1)
+    _playerState.update { it.copy(selectedStartIndex = safeIndex) }
+  }
+
+  fun playAyahsFromIndex(
+    ayahs: List<AyahEntity>,
+    startIndex: Int,
+    reciter: String,
+    repeatSingleVerse: Boolean = _playerState.value.repeatSingleVerse
+  ) {
+    if (ayahs.isEmpty()) return
+    val safeStart = startIndex.coerceIn(0, ayahs.size - 1)
+    currentPlaylist = ayahs.map { it.surahNumber to it.ayahNumberInSurah }
+    currentPlaylistIndex = safeStart
+    currentReciter = reciter
+    lastPlayedFromPlaylist = true
+    _playerState.update {
+      it.copy(
+        selectedStartIndex = safeStart,
+        repeatSingleVerse = repeatSingleVerse
+      )
+    }
+    val target = currentPlaylist[safeStart]
+    playAyah(target.first, target.second, reciter, preservePlaylist = true)
+  }
+
+  fun playAyahsSequence(ayahs: List<AyahEntity>, reciter: String) {
+    val startIdx = _playerState.value.selectedStartIndex.coerceIn(0, (ayahs.size - 1).coerceAtLeast(0))
+    playAyahsFromIndex(ayahs, startIdx, reciter, _playerState.value.repeatSingleVerse)
+  }
+
+  fun togglePlaylist(
+    ayahs: List<AyahEntity>,
+    reciter: String,
+    startIndex: Int = _playerState.value.selectedStartIndex,
+    repeatSingleVerse: Boolean = _playerState.value.repeatSingleVerse
+  ) {
+    if (ayahs.isEmpty()) return
+    val safeStart = startIndex.coerceIn(0, ayahs.size - 1)
     val state = _playerState.value
-    if (mediaPlayer != null) {
+    val target = ayahs[safeStart]
+    val playlistMatches = currentPlaylist == ayahs.map { it.surahNumber to it.ayahNumberInSurah }
+    val activeMatches = state.activeSurah == target.surahNumber && state.activeAyah == target.ayahNumberInSurah
+
+    if (mediaPlayer != null && playlistMatches && (state.isPlaying || activeMatches || lastPlayedFromPlaylist)) {
+      _playerState.update { it.copy(repeatSingleVerse = repeatSingleVerse) }
       if (state.isPlaying) {
         pause()
       } else {
         resume()
       }
     } else {
-      playAyahsSequence(ayahs, reciter)
+      playAyahsFromIndex(ayahs, safeStart, reciter, repeatSingleVerse)
     }
   }
 
-  fun playAyah(surah: Int, ayah: Int, reciter: String = "Husary_128kbps", directUrl: String? = null) {
+  fun playAyah(
+    surah: Int,
+    ayah: Int,
+    reciter: String = "Husary_128kbps",
+    directUrl: String? = null,
+    preservePlaylist: Boolean = false
+  ) {
+    if (!preservePlaylist) {
+      currentPlaylist = emptyList()
+      currentPlaylistIndex = 0
+      lastPlayedFromPlaylist = false
+    }
+    currentReciter = reciter
+
     try {
       release()
       _playerState.update {
@@ -97,7 +155,7 @@ class QuranAudioPlayer(
             it.copy(
               isLoading = false,
               isPlaying = true,
-              durationMs = mp.duration.toLong(),
+              durationMs = mp.duration.toLong().coerceAtLeast(0L),
               currentPositionMs = 0L
             )
           }
@@ -111,27 +169,40 @@ class QuranAudioPlayer(
                 mp.playbackParams = params
               }
             } catch (e: Exception) {
-              e.printStackTrace()
+              AppLogger.warn("QuranAudioPlayer", "Failed to apply playback speed", e)
             }
           }
           startProgressTracking()
         }
         setOnCompletionListener {
-          if (currentPlaylist.isNotEmpty() && currentPlaylistIndex < currentPlaylist.size - 1) {
+          val repeatOne = _playerState.value.repeatSingleVerse
+          if (repeatOne) {
+            // Repeat the exact same verse seamlessly
+            if (currentPlaylist.isNotEmpty() && currentPlaylistIndex in currentPlaylist.indices) {
+              val current = currentPlaylist[currentPlaylistIndex]
+              playAyah(current.first, current.second, currentReciter, preservePlaylist = true)
+            } else {
+              playAyah(surah, ayah, currentReciter, preservePlaylist = false)
+            }
+          } else if (currentPlaylist.isNotEmpty() && currentPlaylistIndex < currentPlaylist.size - 1) {
+            // Continue sequentially to the end of the displayed block
             currentPlaylistIndex++
             val nextAyah = currentPlaylist[currentPlaylistIndex]
-            playAyah(nextAyah.first, nextAyah.second, currentReciter)
+            _playerState.update { it.copy(selectedStartIndex = currentPlaylistIndex) }
+            playAyah(nextAyah.first, nextAyah.second, currentReciter, preservePlaylist = true)
           } else {
             _playerState.update { it.copy(isPlaying = false, currentPositionMs = it.durationMs) }
             stopProgressTracking()
           }
         }
         setOnErrorListener { _, what, extra ->
+          val msg = "Audio playback error ($what, $extra). Please check your internet connection."
+          AppLogger.error("QuranAudioPlayer", msg)
           _playerState.update {
             it.copy(
               isLoading = false,
               isPlaying = false,
-              errorMessage = "Audio playback error ($what, $extra). Please check your internet connection."
+              errorMessage = msg
             )
           }
           stopProgressTracking()
@@ -140,11 +211,13 @@ class QuranAudioPlayer(
         prepareAsync()
       }
     } catch (e: Exception) {
+      val msg = "Could not initialize audio: ${e.localizedMessage}"
+      AppLogger.error("QuranAudioPlayer", msg, e)
       _playerState.update {
         it.copy(
           isLoading = false,
           isPlaying = false,
-          errorMessage = "Could not initialize audio: ${e.localizedMessage}"
+          errorMessage = msg
         )
       }
     }
@@ -179,7 +252,7 @@ class QuranAudioPlayer(
         resume()
       }
     } else {
-      playAyah(surah, ayah, reciter)
+      playAyah(surah, ayah, reciter, preservePlaylist = false)
     }
   }
 
@@ -200,13 +273,12 @@ class QuranAudioPlayer(
           mp.playbackParams = params
         }
       } catch (e: Exception) {
-        e.printStackTrace()
+        AppLogger.warn("QuranAudioPlayer", "Failed to update playback speed to $speed", e)
       }
     }
   }
 
   fun cyclePlaybackSpeed(): Float {
-    val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
     val current = _playerState.value.playbackSpeed
     val next = when (current) {
       1.0f -> 1.25f
@@ -222,16 +294,17 @@ class QuranAudioPlayer(
   fun replay() {
     val state = _playerState.value
     if (currentPlaylist.isNotEmpty()) {
-      currentPlaylistIndex = 0
-      val first = currentPlaylist.first()
-      playAyah(first.first, first.second, currentReciter)
+      val idx = state.selectedStartIndex.coerceIn(0, currentPlaylist.size - 1)
+      currentPlaylistIndex = idx
+      val target = currentPlaylist[idx]
+      playAyah(target.first, target.second, currentReciter, preservePlaylist = true)
     } else if (mediaPlayer != null) {
       seekTo(0)
       mediaPlayer?.start()
       _playerState.update { it.copy(isPlaying = true) }
       startProgressTracking()
     } else if (state.activeSurah > 0 && state.activeAyah > 0) {
-      playAyah(state.activeSurah, state.activeAyah, currentReciter)
+      playAyah(state.activeSurah, state.activeAyah, currentReciter, preservePlaylist = false)
     }
   }
 
@@ -240,10 +313,14 @@ class QuranAudioPlayer(
     progressTrackerJob = scope.launch {
       while (isActive) {
         mediaPlayer?.let { mp ->
-          if (mp.isPlaying) {
-            val current = mp.currentPosition.toLong()
-            val dur = mp.duration.toLong().coerceAtLeast(1L)
-            _playerState.update { it.copy(currentPositionMs = current, durationMs = dur) }
+          try {
+            if (mp.isPlaying) {
+              val current = mp.currentPosition.toLong()
+              val dur = mp.duration.toLong().coerceAtLeast(1L)
+              _playerState.update { it.copy(currentPositionMs = current, durationMs = dur) }
+            }
+          } catch (_: IllegalStateException) {
+            stopProgressTracking()
           }
         }
         delay(250)
