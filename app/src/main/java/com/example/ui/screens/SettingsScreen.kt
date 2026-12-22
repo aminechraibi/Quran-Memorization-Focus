@@ -693,9 +693,9 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurface
           )
           Slider(
-            value = settings.arabicFontSizeSp.toFloat().coerceIn(22f, 44f),
+            value = settings.arabicFontSizeSp.toFloat().coerceIn(10f, 44f),
             onValueChange = { onFontSizeChanged(it.toInt()) },
-            valueRange = 22f..44f,
+            valueRange = 10f..44f,
             colors = SliderDefaults.colors(
               thumbColor = MaterialTheme.colorScheme.primary,
               activeTrackColor = MaterialTheme.colorScheme.primary,

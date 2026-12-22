@@ -903,11 +903,11 @@ private fun EssentialConfigsCard(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("22sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text("10sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Slider(
-            value = settings.arabicFontSizeSp.toFloat().coerceIn(22f, 44f),
+            value = settings.arabicFontSizeSp.toFloat().coerceIn(10f, 44f),
             onValueChange = { onFontSizeChanged(it.toInt()) },
-            valueRange = 22f..44f,
+            valueRange = 10f..44f,
             modifier = Modifier
               .weight(1f)
               .padding(horizontal = 10.dp)

@@ -65,7 +65,7 @@ object BackupManager {
         put("cooldownMinutes", settings.cooldownMinutes.coerceIn(0, 1440))
         put("selectedReciter", if (settings.selectedReciter in ALLOWED_RECITERS) settings.selectedReciter else "Husary_128kbps")
         put("autoPlayAudioOnUnlock", settings.autoPlayAudioOnUnlock)
-        put("arabicFontSizeSp", settings.arabicFontSizeSp.coerceIn(18, 54))
+        put("arabicFontSizeSp", settings.arabicFontSizeSp.coerceIn(10, 54))
         put("showTranslation", settings.showTranslation)
         put("showTransliteration", settings.showTransliteration)
         put("repeatCountGoal", settings.repeatCountGoal.coerceIn(1, 50))
@@ -133,7 +133,7 @@ object BackupManager {
         lastUnlockTriggeredTimestamp = 0L,
         selectedReciter = reciter,
         autoPlayAudioOnUnlock = settingsObj.optBoolean("autoPlayAudioOnUnlock", false),
-        arabicFontSizeSp = settingsObj.optInt("arabicFontSizeSp", 30).coerceIn(18, 54),
+        arabicFontSizeSp = settingsObj.optInt("arabicFontSizeSp", 30).coerceIn(10, 54),
         showTranslation = settingsObj.optBoolean("showTranslation", true),
         showTransliteration = settingsObj.optBoolean("showTransliteration", false),
         repeatCountGoal = settingsObj.optInt("repeatCountGoal", 5).coerceIn(1, 50),

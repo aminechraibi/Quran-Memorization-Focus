@@ -66,17 +66,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -93,9 +97,57 @@ import com.example.ui.theme.SuccessGreen
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
+private val WAQF_MARKS = setOf(
+  '\u06D6', // ۖ (صلى)
+  '\u06D7', // ۗ (قلى)
+  '\u06D8', // ۘ (مـ)
+  '\u06D9', // ۙ (لا)
+  '\u06DA', // ۚ (ج)
+  '\u06DB', // ۛ (معانقة ۛ ۛ)
+  '\u06DC', // ۜ (س)
+  '\u06DD', // ۝ (end of ayah)
+  '\u06DE', // ۞ (rub el hizb)
+  '\u06E9'  // ۩ (sajdah)
+)
+
+private val STANDALONE_WAQF_TEXT_TOKENS = setOf(
+  "مـ",
+  "م",
+  "لا",
+  "ج",
+  "صلى",
+  "قلى",
+  "س"
+)
+
 /**
- * Selects a random subset of words (~40% per ayah) to hide for fill-in-the-blank practice.
- * Always leaves at least one anchor word visible per ayah with 2+ words.
+ * Returns true when a whitespace-delimited token is purely a Quranic pause (Waqf) mark
+ * or ornamental symbol rather than a memorizable Arabic word.
+ * Voweled words such as "لَا" (with fatha) are intentionally NOT treated as pause marks.
+ */
+internal fun isStandaloneWaqfToken(token: String): Boolean {
+  val trimmed = token.trim()
+  if (trimmed.isEmpty()) return true
+  if (trimmed in STANDALONE_WAQF_TEXT_TOKENS) return true
+  return trimmed.all { it in WAQF_MARKS || it == '\u0640' || it.isWhitespace() }
+}
+
+/**
+ * Splits a token into its memorizable Arabic base word and any trailing Waqf pause mark(s)
+ * so pause signs always stay visible even when the word itself is hidden.
+ */
+internal fun splitTrailingWaqf(token: String): Pair<String, String> {
+  var endIndex = token.length
+  while (endIndex > 0 && token[endIndex - 1] in WAQF_MARKS) {
+    endIndex--
+  }
+  return token.substring(0, endIndex) to token.substring(endIndex)
+}
+
+/**
+ * Selects a random subset of memorizable words (~40% per ayah) to hide for fill-in-the-blank practice.
+ * Never selects Quranic pause marks (Waqf signs) and always leaves at least one anchor word visible
+ * per ayah with 2+ memorizable words.
  */
 internal fun pickRandomOccludedWords(
   ayahs: List<AyahEntity>,
@@ -109,10 +161,14 @@ internal fun pickRandomOccludedWords(
       .trim()
       .split(Regex("\\s+"))
       .filter { it.isNotBlank() }
-    if (words.isEmpty()) return@forEach
-    val maxHide = (words.size - 1).coerceAtLeast(1)
-    val countToHide = (words.size * hideFraction).roundToInt().coerceIn(1, maxHide)
-    val pickedIndices = words.indices.shuffled(random).take(countToHide)
+    val eligibleIndices = words.indices.filter { idx ->
+      val token = words[idx]
+      !isStandaloneWaqfToken(token) && splitTrailingWaqf(token).first.isNotBlank()
+    }
+    if (eligibleIndices.isEmpty()) return@forEach
+    val maxHide = (eligibleIndices.size - 1).coerceAtLeast(1)
+    val countToHide = (eligibleIndices.size * hideFraction).roundToInt().coerceIn(1, maxHide)
+    val pickedIndices = eligibleIndices.shuffled(random).take(countToHide)
     pickedIndices.forEach { idx ->
       hidden.add("${ayah.id}_$idx")
     }
@@ -382,76 +438,128 @@ fun MemorizeUnlockScreen(
               .padding(horizontal = 20.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
           ) {
-            val inlineContentMap = mutableMapOf<String, InlineTextContent>()
+            val textMeasurer = rememberTextMeasurer()
+            val density = LocalDensity.current
             val badgeSize = (settings.arabicFontSizeSp * 1.30f).dp
+            val arabicTextStyle = remember(settings.arabicFontSizeSp) {
+              TextStyle(
+                fontSize = settings.arabicFontSizeSp.sp,
+                lineHeight = (settings.arabicFontSizeSp * 1.85f).sp,
+                fontFamily = FontFamily.Serif,
+                textDirection = TextDirection.Rtl
+              )
+            }
 
-            val annotatedString = buildAnnotatedString {
-              displayAyahs.forEachIndexed { ayahIdx, itemAyah ->
-                val cleanArabicText = itemAyah.textArabic.replace("۝", "").trim()
-                val words = cleanArabicText.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val (annotatedString, inlineContentMap) = remember(
+              displayAyahs,
+              isOcclusionActive,
+              hiddenWordKeys,
+              settings.arabicFontSizeSp,
+              density
+            ) {
+              val contentMap = mutableMapOf<String, InlineTextContent>()
+              val built = buildAnnotatedString {
+                displayAyahs.forEachIndexed { ayahIdx, itemAyah ->
+                  val cleanArabicText = itemAyah.textArabic.replace("۝", "").trim()
+                  val words = cleanArabicText.split(Regex("\\s+")).filter { it.isNotBlank() }
 
-                words.forEachIndexed { wordIdx, word ->
-                  val key = "${itemAyah.id}_$wordIdx"
-                  if (isOcclusionActive && key in hiddenWordKeys) {
-                    val slotId = "occluded_$key"
-                    val slotWidthSp = (settings.arabicFontSizeSp * (word.length.coerceIn(2, 6) * 0.42f + 0.8f)).sp
-                    val slotHeightSp = (settings.arabicFontSizeSp * 1.25f).sp
-                    appendInlineContent(slotId, "____")
-                    inlineContentMap[slotId] = InlineTextContent(
-                      Placeholder(
-                        width = slotWidthSp,
-                        height = slotHeightSp,
-                        placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                  words.forEachIndexed { wordIdx, word ->
+                    val key = "${itemAyah.id}_$wordIdx"
+                    val isWaqfOnly = isStandaloneWaqfToken(word)
+                    val (baseWord, trailingWaqf) = if (isWaqfOnly) {
+                      "" to word
+                    } else {
+                      splitTrailingWaqf(word)
+                    }
+
+                    if (!isWaqfOnly && isOcclusionActive && key in hiddenWordKeys && baseWord.isNotBlank()) {
+                      val slotId = "occluded_$key"
+                      val measured = textMeasurer.measure(
+                        text = baseWord,
+                        style = arabicTextStyle,
+                        maxLines = 1,
+                        softWrap = false
                       )
-                    ) {
-                      Box(
-                        modifier = Modifier
-                          .fillMaxSize()
-                          .padding(horizontal = 2.dp, vertical = 3.dp)
-                          .clip(RoundedCornerShape(8.dp))
-                          .background(GoldPrimary.copy(alpha = 0.16f))
-                          .border(1.dp, GoldLight.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                          .clickable { revealWord(key) }
-                          .testTag("occluded_word_blank"),
-                        contentAlignment = Alignment.Center
+                      val exactWidthSp = with(density) { measured.size.width.toSp() }
+                      val exactHeightSp = with(density) { measured.size.height.toSp() }
+                        .value
+                        .coerceAtMost(settings.arabicFontSizeSp * 1.45f)
+                        .sp
+                      val verticalPadDp = if (settings.arabicFontSizeSp <= 14) 1.dp else 2.dp
+                      val cornerRadiusDp = if (settings.arabicFontSizeSp <= 14) 4.dp else 8.dp
+                      appendInlineContent(slotId, baseWord)
+                      contentMap[slotId] = InlineTextContent(
+                        Placeholder(
+                          width = exactWidthSp,
+                          height = exactHeightSp,
+                          placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                        )
                       ) {
                         Box(
                           modifier = Modifier
-                            .fillMaxWidth(0.55f)
-                            .height(2.dp)
-                            .background(GoldLight.copy(alpha = 0.75f), RoundedCornerShape(1.dp))
-                        )
+                            .fillMaxSize()
+                            .padding(vertical = verticalPadDp)
+                            .clip(RoundedCornerShape(cornerRadiusDp))
+                            .background(GoldPrimary.copy(alpha = 0.16f))
+                            .border(1.dp, GoldLight.copy(alpha = 0.7f), RoundedCornerShape(cornerRadiusDp))
+                            .clickable { revealWord(key) }
+                            .testTag("occluded_word_blank"),
+                          contentAlignment = Alignment.Center
+                        ) {
+                          Box(
+                            modifier = Modifier
+                              .fillMaxWidth(0.55f)
+                              .height(if (settings.arabicFontSizeSp <= 14) 1.5.dp else 2.dp)
+                              .background(GoldLight.copy(alpha = 0.75f), RoundedCornerShape(1.dp))
+                          )
+                        }
                       }
+                      if (trailingWaqf.isNotEmpty()) {
+                        withStyle(SpanStyle(color = GoldLight)) {
+                          append(trailingWaqf)
+                        }
+                      }
+                    } else if (isWaqfOnly) {
+                      withStyle(SpanStyle(color = GoldLight)) {
+                        append(word)
+                      }
+                    } else if (trailingWaqf.isNotEmpty()) {
+                      append(baseWord)
+                      withStyle(SpanStyle(color = GoldLight)) {
+                        append(trailingWaqf)
+                      }
+                    } else {
+                      append(word)
                     }
-                  } else {
-                    append(word)
-                  }
-                  if (wordIdx < words.lastIndex) {
-                    append(" ")
-                  }
-                }
 
-                append("\u200F\u00A0")
-                val medallionId = "inline_ayah_number_${itemAyah.id}"
-                appendInlineContent(medallionId, "\u200F[${itemAyah.ayahNumberInSurah}]\u200F")
-                inlineContentMap[medallionId] = InlineTextContent(
-                  Placeholder(
-                    width = (settings.arabicFontSizeSp * 1.35f).sp,
-                    height = (settings.arabicFontSizeSp * 1.35f).sp,
-                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center
-                  )
-                ) {
-                  AyahNumberCircle(
-                    number = itemAyah.ayahNumberInSurah,
-                    size = badgeSize,
-                    modifier = Modifier.testTag("ayah_number_circle")
-                  )
-                }
+                    if (wordIdx < words.lastIndex) {
+                      append(" ")
+                    }
+                  }
 
-                if (ayahIdx < displayAyahs.size - 1) {
-                  append(" \u200F")
+                  append("\u200F\u00A0")
+                  val medallionId = "inline_ayah_number_${itemAyah.id}"
+                  appendInlineContent(medallionId, "\u200F[${itemAyah.ayahNumberInSurah}]\u200F")
+                  contentMap[medallionId] = InlineTextContent(
+                    Placeholder(
+                      width = (settings.arabicFontSizeSp * 1.35f).sp,
+                      height = (settings.arabicFontSizeSp * 1.35f).sp,
+                      placeholderVerticalAlign = PlaceholderVerticalAlign.Center
+                    )
+                  ) {
+                    AyahNumberCircle(
+                      number = itemAyah.ayahNumberInSurah,
+                      size = badgeSize,
+                      modifier = Modifier.testTag("ayah_number_circle")
+                    )
+                  }
+
+                  if (ayahIdx < displayAyahs.size - 1) {
+                    append(" \u200F")
+                  }
                 }
               }
+              built to contentMap
             }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -459,11 +567,8 @@ fun MemorizeUnlockScreen(
                 text = annotatedString,
                 inlineContent = inlineContentMap,
                 color = Color(0xFFFFF7E6),
-                fontSize = settings.arabicFontSizeSp.sp,
-                lineHeight = (settings.arabicFontSizeSp * 1.85f).sp,
                 textAlign = TextAlign.Center,
-                fontFamily = FontFamily.Serif,
-                style = TextStyle(textDirection = TextDirection.Rtl),
+                style = arabicTextStyle,
                 modifier = Modifier
                   .fillMaxWidth()
                   .testTag("ayah_arabic_text")
@@ -627,7 +732,7 @@ private fun TopUnlockBar(
         Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clickable { onFontSizeChanged((fontSize - 2).coerceAtLeast(20)) }
+            .clickable { onFontSizeChanged((fontSize - 2).coerceAtLeast(10)) }
             .padding(horizontal = 6.dp, vertical = 6.dp)
             .testTag("decrease_font_size_button"),
           contentAlignment = Alignment.Center

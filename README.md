@@ -38,18 +38,18 @@
 
 **Linux:**
 ```bash
-sha256sum -c quran-memorizer-v1.3-release.apk.sha256
+sha256sum -c quran-memorizer-v1.3.1-release.apk.sha256
 ```
 
 **macOS:**
 ```bash
-shasum -a 256 -c quran-memorizer-v1.3-release.apk.sha256
+shasum -a 256 -c quran-memorizer-v1.3.1-release.apk.sha256
 ```
 
 **Windows (PowerShell):**
 ```powershell
-Get-FileHash .\quran-memorizer-v1.3-release.apk -Algorithm SHA256
-Get-Content .\quran-memorizer-v1.3-release.apk.sha256
+Get-FileHash .\quran-memorizer-v1.3.1-release.apk -Algorithm SHA256
+Get-Content .\quran-memorizer-v1.3.1-release.apk.sha256
 ```
 
 ## Privacy & Security

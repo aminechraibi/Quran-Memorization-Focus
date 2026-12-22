@@ -2,13 +2,16 @@ package com.example
 
 import com.example.data.backup.BackupImportResult
 import com.example.data.backup.BackupManager
+import com.example.data.local.AyahEntity
 import com.example.data.local.QuranSeedData
 import com.example.data.local.UserSettingsEntity
 import com.example.data.preferences.AppThemeMode
 import com.example.diagnostics.AppLogger
 import com.example.diagnostics.DiagnosticLogEntry
 import com.example.diagnostics.LogLevel
+import com.example.ui.screens.isStandaloneWaqfToken
 import com.example.ui.screens.pickRandomOccludedWords
+import com.example.ui.screens.splitTrailingWaqf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -156,5 +159,58 @@ class ProductionFeaturesTest {
     assertEquals(1000L, list[0].firstTimestampMs)
     assertEquals(2500L, list[0].lastTimestampMs)
     assertEquals("trace", list[0].stackTrace)
+  }
+
+  @Test
+  fun `waqf pause marks are never occluded and trailing marks stay separated`() {
+    val standaloneMarks = listOf("مـ", "لا", "ج", "صلى", "قلى", "ۖ", "ۗ", "ۘ", "ۙ", "ۚ", "ۛ", "ۜ", "ۛۛ")
+    standaloneMarks.forEach { mark ->
+      assertTrue("Expected '$mark' to be treated as Waqf mark", isStandaloneWaqfToken(mark))
+    }
+    assertFalse("Voweled Arabic word 'لَا' must remain memorizable", isStandaloneWaqfToken("لَا"))
+
+    val (base, trailing) = splitTrailingWaqf("ٱللَّهِۖ")
+    assertEquals("ٱللَّهِ", base)
+    assertEquals("ۖ", trailing)
+
+    val ayahWithWaqf = AyahEntity(
+      id = 999,
+      surahNumber = 2,
+      surahNameArabic = "البقرة",
+      surahNameEnglish = "Al-Baqarah",
+      ayahNumberInSurah = 2,
+      juzNumber = 1,
+      textArabic = "ذَٰلِكَ ٱلْكِتَٰبُ لَا رَيْبَ ۛ فِيهِ ۛ مـ صلى قلى ج لا ۖ ۗ ۚ",
+      textEnglish = "This is the Book",
+      textTransliteration = "",
+      audioUrl = ""
+    )
+    val tokens = ayahWithWaqf.textArabic.split(Regex("\\s+")).filter { it.isNotBlank() }
+
+    repeat(15) { seed ->
+      val hidden = pickRandomOccludedWords(listOf(ayahWithWaqf), hideFraction = 1.0f, random = Random(seed))
+      hidden.forEach { key ->
+        val idx = key.substringAfter("_").toInt()
+        assertFalse(
+          "Waqf mark token '${tokens[idx]}' at index $idx must never be hidden",
+          isStandaloneWaqfToken(tokens[idx])
+        )
+      }
+      assertTrue("At least one memorizable word should remain visible", hidden.size < tokens.count { !isStandaloneWaqfToken(it) })
+    }
+  }
+
+  @Test
+  fun `backup preserves minimum 10sp arabic font size`() {
+    val settings = UserSettingsEntity(arabicFontSizeSp = 10)
+    val json = BackupManager.exportToJson(
+      settings = settings,
+      themeMode = AppThemeMode.LIGHT,
+      repeatSingleVerseAudio = false,
+      allAyahs = emptyList()
+    )
+    val parsed = BackupManager.parseAndValidate(json)
+    assertTrue(parsed is BackupImportResult.Success)
+    assertEquals(10, (parsed as BackupImportResult.Success).backup.settings.arabicFontSizeSp)
   }
 }
