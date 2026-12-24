@@ -5,6 +5,11 @@ All notable changes to **Quran Memorizer** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.2] - 2026-12-24
+
+### Changed
+- **Compact Memorization Toolbar**: Moved the **1st Word** recall option inside the **Hide** dropdown menu and removed its standalone button to free horizontal space on the memorization screen; the Hide button updates to show **1st Word** when active.
+
 ## [1.6.1] - 2026-12-24
 
 ### Changed

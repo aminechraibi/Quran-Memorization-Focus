@@ -467,12 +467,14 @@ fun MemorizationToolbar(
       color = palette.divider
     )
 
-    // 2. Hide dropdown (disabled in Tilawa reading mode)
+    // 2. Hide dropdown (disabled in Tilawa reading mode; includes 1st Word recall)
     Box {
       val hideActive = !isTilawa && isOcclusionActive && !isFirstWordMode
+      val firstWordActive = !isTilawa && isFirstWordMode
+      val anyRecallActive = hideActive || firstWordActive
       val hideLabel = when {
         isTilawa -> stringResource(R.string.toolbar_hide_off)
-        hideActive -> "Hide $wordHidePercent%"
+        firstWordActive -> stringResource(R.string.toolbar_first_word)
         else -> "Hide $wordHidePercent%"
       }
       Surface(
@@ -480,15 +482,15 @@ fun MemorizationToolbar(
         enabled = !isTilawa,
         modifier = Modifier
           .minimumInteractiveComponentSize()
-          .semantics { selected = hideActive }
+          .semantics { selected = anyRecallActive }
           .testTag("hide_dropdown_button"),
         shape = RoundedCornerShape(10.dp),
-        color = if (hideActive) palette.accentSubtle else palette.controlBg,
+        color = if (anyRecallActive) palette.accentSubtle else palette.controlBg,
         border = BorderStroke(
           1.dp,
           when {
             isTilawa -> palette.divider
-            hideActive -> palette.accent.copy(alpha = 0.7f)
+            anyRecallActive -> palette.accent.copy(alpha = 0.7f)
             else -> palette.divider
           }
         )
@@ -498,11 +500,15 @@ fun MemorizationToolbar(
           verticalAlignment = Alignment.CenterVertically
         ) {
           Icon(
-            imageVector = if (hideActive) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+            imageVector = when {
+              firstWordActive -> Icons.Default.FormatListNumbered
+              hideActive -> Icons.Default.VisibilityOff
+              else -> Icons.Default.Visibility
+            },
             contentDescription = null,
             tint = when {
               isTilawa -> palette.textSecondary.copy(alpha = 0.45f)
-              hideActive -> palette.accent
+              anyRecallActive -> palette.accent
               else -> palette.textPrimary
             },
             modifier = Modifier.size(16.dp)
@@ -512,7 +518,7 @@ fun MemorizationToolbar(
             text = hideLabel,
             color = when {
               isTilawa -> palette.textSecondary.copy(alpha = 0.45f)
-              hideActive -> palette.accent
+              anyRecallActive -> palette.accent
               else -> palette.textPrimary
             },
             fontSize = 12.sp,
@@ -557,6 +563,19 @@ fun MemorizationToolbar(
             }
           )
         }
+        HorizontalDivider()
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.toolbar_first_word)) },
+          leadingIcon = { Icon(Icons.Default.FormatListNumbered, contentDescription = null) },
+          trailingIcon = if (firstWordActive) {
+            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+          } else null,
+          onClick = {
+            hideExpanded = false
+            onToggleFirstWord()
+          },
+          modifier = Modifier.testTag("first_word_recall_button")
+        )
         if (isOcclusionActive && !isFirstWordMode) {
           HorizontalDivider()
           DropdownMenuItem(
@@ -568,56 +587,6 @@ fun MemorizationToolbar(
             }
           )
         }
-      }
-    }
-
-    // 3. First Word toggle button (disabled in Tilawa reading mode)
-    val firstWordActive = !isTilawa && isFirstWordMode
-    Surface(
-      onClick = { if (!isTilawa) onToggleFirstWord() },
-      enabled = !isTilawa,
-      modifier = Modifier
-        .minimumInteractiveComponentSize()
-        .semantics { selected = firstWordActive }
-        .testTag("first_word_recall_button"),
-      shape = RoundedCornerShape(10.dp),
-      color = if (firstWordActive) palette.accentSubtle else palette.controlBg,
-      border = BorderStroke(
-        1.dp,
-        when {
-          isTilawa -> palette.divider
-          firstWordActive -> palette.accent.copy(alpha = 0.7f)
-          else -> palette.divider
-        }
-      )
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Icon(
-          imageVector = Icons.Default.FormatListNumbered,
-          contentDescription = "First-word hints",
-          tint = when {
-            isTilawa -> palette.textSecondary.copy(alpha = 0.45f)
-            firstWordActive -> palette.accent
-            else -> palette.textPrimary
-          },
-          modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-          text = stringResource(R.string.toolbar_first_word),
-          color = when {
-            isTilawa -> palette.textSecondary.copy(alpha = 0.45f)
-            firstWordActive -> palette.accent
-            else -> palette.textPrimary
-          },
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Medium,
-          maxLines = 1,
-          softWrap = false
-        )
       }
     }
 
