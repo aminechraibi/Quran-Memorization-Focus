@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AyahEntity
+import com.example.data.local.AyahProgressEntity
 import com.example.data.local.QuranDatabase
 import com.example.data.local.QuranSeedData
 import com.example.data.local.UserSettingsEntity
@@ -48,7 +49,8 @@ class ExampleRobolectricTest {
   @Test
   fun `test room insert and read ayahs`() = runBlocking {
     val quranDao = database.quranDao()
-    quranDao.insertAyahs(QuranSeedData.initialAyahs)
+    val progressDao = database.ayahProgressDao()
+    quranDao.insertAyahsIgnoreConflict(QuranSeedData.initialAyahs)
 
     val count = quranDao.getAyahsCount()
     assertTrue("Should insert seed verses", count > 0)
@@ -58,25 +60,25 @@ class ExampleRobolectricTest {
     assertEquals(1, ayah1?.surahNumber)
     assertEquals("Al-Fatihah", ayah1?.surahNameEnglish)
 
-    // Test Repetition
-    quranDao.incrementRepetition(1)
+    // Test Repetition in separated ayah_progress table
+    progressDao.upsert(AyahProgressEntity(ayahId = 1, repetitionCount = 1))
     val repeated = quranDao.getAyahByIdSync(1)
     assertEquals(1, repeated?.repetitionCount)
 
-    quranDao.setAyahRepetitionCount(1, 7)
+    progressDao.upsert(AyahProgressEntity(ayahId = 1, repetitionCount = 7))
     val customRepeated = quranDao.getAyahByIdSync(1)
     assertEquals(7, customRepeated?.repetitionCount)
 
     // Test Done
-    quranDao.setAyahCompleted(1, true)
+    progressDao.upsert(AyahProgressEntity(ayahId = 1, isCompleted = true, repetitionCount = 7))
     val completed = quranDao.getAyahByIdSync(1)
     assertTrue(completed?.isCompleted == true)
 
-    val completedCount = quranDao.getCompletedAyahsCount().first()
+    val completedCount = progressDao.getCompletedCount().first()
     assertEquals(1, completedCount)
 
     // Test Reset
-    quranDao.resetAllProgress()
+    progressDao.clearAll()
     val afterReset = quranDao.getAyahByIdSync(1)
     assertEquals(0, afterReset?.repetitionCount)
     assertEquals(false, afterReset?.isCompleted)
@@ -111,34 +113,32 @@ class ExampleRobolectricTest {
   fun `test corrupt dummy bismillah cleanup`() = runBlocking {
     val quranDao = database.quranDao()
     // Insert valid ayah 1:1
-    quranDao.insertAyah(
-      AyahEntity(
-        id = 1,
-        surahNumber = 1,
-        surahNameArabic = "الفاتحة",
-        surahNameEnglish = "Al-Fatihah",
-        ayahNumberInSurah = 1,
-        juzNumber = 1,
-        textArabic = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
-        textEnglish = "In the name of Allah",
-        textTransliteration = "Bismillah",
-        audioUrl = ""
-      )
-    )
-
-    // Insert corrupt dummy ayah at 2:6
-    quranDao.insertAyah(
-      AyahEntity(
-        id = 13,
-        surahNumber = 2,
-        surahNameArabic = "البقرة",
-        surahNameEnglish = "Al-Baqarah",
-        ayahNumberInSurah = 6,
-        juzNumber = 1,
-        textArabic = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
-        textEnglish = "Corrupted dummy text",
-        textTransliteration = "Bismillah",
-        audioUrl = ""
+    quranDao.insertAyahsIgnoreConflict(
+      listOf(
+        AyahEntity(
+          id = 1,
+          surahNumber = 1,
+          surahNameArabic = "الفاتحة",
+          surahNameEnglish = "Al-Fatihah",
+          ayahNumberInSurah = 1,
+          juzNumber = 1,
+          textArabic = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
+          textEnglish = "In the name of Allah",
+          textTransliteration = "Bismillah",
+          audioUrl = ""
+        ),
+        AyahEntity(
+          id = 13,
+          surahNumber = 2,
+          surahNameArabic = "البقرة",
+          surahNameEnglish = "Al-Baqarah",
+          ayahNumberInSurah = 6,
+          juzNumber = 1,
+          textArabic = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
+          textEnglish = "Corrupted dummy text",
+          textTransliteration = "Bismillah",
+          audioUrl = ""
+        )
       )
     )
 
@@ -157,7 +157,7 @@ class ExampleRobolectricTest {
   @Test
   fun `test multi-verse distinct text without duplicate bismillah`() = runBlocking {
     val quranDao = database.quranDao()
-    quranDao.insertAyahs(QuranSeedData.initialAyahs)
+    quranDao.insertAyahsIgnoreConflict(QuranSeedData.initialAyahs)
 
     // Range of 5 verses in Al-Baqarah (2:1 to 2:5)
     val verses = quranDao.getAyahsRangeSync(8, 12)

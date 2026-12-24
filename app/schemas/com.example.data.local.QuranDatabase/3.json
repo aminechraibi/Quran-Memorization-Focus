@@ -1,0 +1,443 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 3,
+    "identityHash": "f4620fbc5f11b7ef9b3ba631ed9980af",
+    "entities": [
+      {
+        "tableName": "ayahs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `surahNumber` INTEGER NOT NULL, `surahNameArabic` TEXT NOT NULL, `surahNameEnglish` TEXT NOT NULL, `ayahNumberInSurah` INTEGER NOT NULL, `juzNumber` INTEGER NOT NULL, `textArabic` TEXT NOT NULL, `textEnglish` TEXT NOT NULL, `textTransliteration` TEXT NOT NULL, `audioUrl` TEXT NOT NULL, `isCompleted` INTEGER NOT NULL, `repetitionCount` INTEGER NOT NULL, `isCached` INTEGER NOT NULL, `lastReviewedTimestamp` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "surahNumber",
+            "columnName": "surahNumber",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "surahNameArabic",
+            "columnName": "surahNameArabic",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "surahNameEnglish",
+            "columnName": "surahNameEnglish",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ayahNumberInSurah",
+            "columnName": "ayahNumberInSurah",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "juzNumber",
+            "columnName": "juzNumber",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textArabic",
+            "columnName": "textArabic",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textEnglish",
+            "columnName": "textEnglish",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textTransliteration",
+            "columnName": "textTransliteration",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioUrl",
+            "columnName": "audioUrl",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isCompleted",
+            "columnName": "isCompleted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "repetitionCount",
+            "columnName": "repetitionCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isCached",
+            "columnName": "isCached",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReviewedTimestamp",
+            "columnName": "lastReviewedTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_ayahs_surahNumber",
+            "unique": false,
+            "columnNames": [
+              "surahNumber"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ayahs_surahNumber` ON `${TABLE_NAME}` (`surahNumber`)"
+          }
+        ]
+      },
+      {
+        "tableName": "ayah_progress",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`ayahId` INTEGER NOT NULL, `isCompleted` INTEGER NOT NULL, `repetitionCount` INTEGER NOT NULL, `lastReviewedTimestamp` INTEGER NOT NULL, `isBookmarked` INTEGER NOT NULL, `easeFactor` REAL NOT NULL, `intervalDays` INTEGER NOT NULL, `reviewRepetitions` INTEGER NOT NULL, `nextReviewTimestamp` INTEGER NOT NULL, `difficultyLevel` INTEGER NOT NULL, PRIMARY KEY(`ayahId`))",
+        "fields": [
+          {
+            "fieldPath": "ayahId",
+            "columnName": "ayahId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isCompleted",
+            "columnName": "isCompleted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "repetitionCount",
+            "columnName": "repetitionCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReviewedTimestamp",
+            "columnName": "lastReviewedTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isBookmarked",
+            "columnName": "isBookmarked",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "easeFactor",
+            "columnName": "easeFactor",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "intervalDays",
+            "columnName": "intervalDays",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reviewRepetitions",
+            "columnName": "reviewRepetitions",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextReviewTimestamp",
+            "columnName": "nextReviewTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "difficultyLevel",
+            "columnName": "difficultyLevel",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ayahId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_ayah_progress_nextReviewTimestamp",
+            "unique": false,
+            "columnNames": [
+              "nextReviewTimestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ayah_progress_nextReviewTimestamp` ON `${TABLE_NAME}` (`nextReviewTimestamp`)"
+          },
+          {
+            "name": "index_ayah_progress_isBookmarked",
+            "unique": false,
+            "columnNames": [
+              "isBookmarked"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ayah_progress_isBookmarked` ON `${TABLE_NAME}` (`isBookmarked`)"
+          },
+          {
+            "name": "index_ayah_progress_isCompleted",
+            "unique": false,
+            "columnNames": [
+              "isCompleted"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ayah_progress_isCompleted` ON `${TABLE_NAME}` (`isCompleted`)"
+          }
+        ]
+      },
+      {
+        "tableName": "daily_history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dateKey` TEXT NOT NULL, `newAyahsCount` INTEGER NOT NULL, `reviewedAyahsCount` INTEGER NOT NULL, `totalRepetitions` INTEGER NOT NULL, PRIMARY KEY(`dateKey`))",
+        "fields": [
+          {
+            "fieldPath": "dateKey",
+            "columnName": "dateKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "newAyahsCount",
+            "columnName": "newAyahsCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reviewedAyahsCount",
+            "columnName": "reviewedAyahsCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalRepetitions",
+            "columnName": "totalRepetitions",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "dateKey"
+          ]
+        }
+      },
+      {
+        "tableName": "user_settings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `currentAyahId` INTEGER NOT NULL, `unlockDisplayEnabled` INTEGER NOT NULL, `cooldownMinutes` INTEGER NOT NULL, `lastUnlockTriggeredTimestamp` INTEGER NOT NULL, `selectedReciter` TEXT NOT NULL, `autoPlayAudioOnUnlock` INTEGER NOT NULL, `arabicFontSizeSp` INTEGER NOT NULL, `showTranslation` INTEGER NOT NULL, `showTransliteration` INTEGER NOT NULL, `repeatCountGoal` INTEGER NOT NULL, `offlineAudioCacheEnabled` INTEGER NOT NULL, `themeDimMode` INTEGER NOT NULL, `versesCount` INTEGER NOT NULL, `verseJumpStep` INTEGER NOT NULL, `cacheLimitMb` INTEGER NOT NULL, `recitationPauseSeconds` INTEGER NOT NULL, `blockRepeatCount` INTEGER NOT NULL, `wordHidePercent` INTEGER NOT NULL, `dailyNewTarget` INTEGER NOT NULL, `dailyReviewTarget` INTEGER NOT NULL, `quietHoursEnabled` INTEGER NOT NULL, `quietHoursStartMinutes` INTEGER NOT NULL, `quietHoursEndMinutes` INTEGER NOT NULL, `snoozeUntilTimestamp` INTEGER NOT NULL, `skipNextUnlock` INTEGER NOT NULL, `dailyReviewedCount` INTEGER NOT NULL, `dailyNewCount` INTEGER NOT NULL, `dailyStatsDate` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "currentAyahId",
+            "columnName": "currentAyahId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "unlockDisplayEnabled",
+            "columnName": "unlockDisplayEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cooldownMinutes",
+            "columnName": "cooldownMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastUnlockTriggeredTimestamp",
+            "columnName": "lastUnlockTriggeredTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "selectedReciter",
+            "columnName": "selectedReciter",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoPlayAudioOnUnlock",
+            "columnName": "autoPlayAudioOnUnlock",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "arabicFontSizeSp",
+            "columnName": "arabicFontSizeSp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "showTranslation",
+            "columnName": "showTranslation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "showTransliteration",
+            "columnName": "showTransliteration",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "repeatCountGoal",
+            "columnName": "repeatCountGoal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "offlineAudioCacheEnabled",
+            "columnName": "offlineAudioCacheEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "themeDimMode",
+            "columnName": "themeDimMode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "versesCount",
+            "columnName": "versesCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "verseJumpStep",
+            "columnName": "verseJumpStep",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cacheLimitMb",
+            "columnName": "cacheLimitMb",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recitationPauseSeconds",
+            "columnName": "recitationPauseSeconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "blockRepeatCount",
+            "columnName": "blockRepeatCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wordHidePercent",
+            "columnName": "wordHidePercent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dailyNewTarget",
+            "columnName": "dailyNewTarget",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dailyReviewTarget",
+            "columnName": "dailyReviewTarget",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "quietHoursEnabled",
+            "columnName": "quietHoursEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "quietHoursStartMinutes",
+            "columnName": "quietHoursStartMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "quietHoursEndMinutes",
+            "columnName": "quietHoursEndMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "snoozeUntilTimestamp",
+            "columnName": "snoozeUntilTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "skipNextUnlock",
+            "columnName": "skipNextUnlock",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dailyReviewedCount",
+            "columnName": "dailyReviewedCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dailyNewCount",
+            "columnName": "dailyNewCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dailyStatsDate",
+            "columnName": "dailyStatsDate",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f4620fbc5f11b7ef9b3ba631ed9980af')"
+    ]
+  }
+}

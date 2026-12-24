@@ -2,7 +2,11 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.audio.AudioCacheManager
+import com.example.data.backup.ValidatedBackup
 import com.example.data.local.AyahEntity
+import com.example.data.local.AyahProgressDao
+import com.example.data.local.AyahProgressEntity
+import com.example.data.local.DailyHistoryEntity
 import com.example.data.local.QuranDao
 import com.example.data.local.QuranDatabase
 import com.example.data.local.QuranSeedData
@@ -10,50 +14,96 @@ import com.example.data.local.SettingsDao
 import com.example.data.local.UserSettingsEntity
 import com.example.data.model.QuranSurahDirectory
 import com.example.data.remote.QuranApiService
+import com.example.diagnostics.AppLogger
+import com.example.memorization.QuietHoursEvaluator
+import com.example.memorization.ReviewQuality
+import com.example.memorization.SpacedRepetitionScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Calendar
+
+data class UnlockTriggerDecision(
+  val shouldTrigger: Boolean,
+  val reason: String? = null
+)
+
+data class OfflineDownloadProgress(
+  val isRunning: Boolean = false,
+  val completedSurahs: Int = 0,
+  val totalSurahs: Int = 114,
+  val failedSurahs: Int = 0,
+  val currentSurahName: String = ""
+)
 
 class QuranRepository(
   private val quranDao: QuranDao,
+  private val progressDao: AyahProgressDao,
   private val settingsDao: SettingsDao,
   private val audioCacheManager: AudioCacheManager,
-  private val apiService: QuranApiService = QuranApiService.create()
+  private val apiService: QuranApiService = QuranApiService.create(),
+  private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) {
 
+  private val unlockMutex = Mutex()
+
   val settingsFlow: Flow<UserSettingsEntity?> = settingsDao.getSettings()
-  val completedAyahsCount: Flow<Int> = quranDao.getCompletedAyahsCount()
-  val totalRepetitionsCount: Flow<Int> = quranDao.getTotalRepetitionsCount()
+  val completedAyahsCount: Flow<Int> = progressDao.getCompletedCount()
+  val totalRepetitionsCount: Flow<Int> = progressDao.getTotalRepetitions()
   val allAyahs: Flow<List<AyahEntity>> = quranDao.getAllAyahs()
+  val allProgressFlow: Flow<List<AyahProgressEntity>> = progressDao.getAllProgress()
+  val bookmarkedProgressFlow: Flow<List<AyahProgressEntity>> = progressDao.getBookmarkedProgress()
+  val recentDailyHistoryFlow: Flow<List<DailyHistoryEntity>> = progressDao.getRecentDailyHistory()
+
+  fun getDueRevisionQueueFlow(nowMs: Long = System.currentTimeMillis()): Flow<List<AyahProgressEntity>> =
+    progressDao.getDueRevisionQueue(nowMs)
 
   suspend fun ensureInitialized() = withContext(Dispatchers.IO) {
     try {
-      // 1. Purge any corrupted dummy bismillah records that were mistakenly inserted previously
       quranDao.deleteCorruptedAyahs()
     } catch (e: Exception) {
-      com.example.diagnostics.AppLogger.warn("QuranRepository", "Failed to purge corrupted ayah records", e)
+      AppLogger.warn("QuranRepository", "Failed to purge corrupted ayah records", e)
     }
 
     val count = quranDao.getAyahsCount()
     if (count < QuranSeedData.initialAyahs.size) {
-      quranDao.insertAyahs(QuranSeedData.initialAyahs)
-    }
-    val settings = settingsDao.getSettingsSync()
-    if (settings == null) {
-      settingsDao.saveSettings(UserSettingsEntity())
+      quranDao.insertAyahsIgnoreConflict(QuranSeedData.initialAyahs)
     }
 
-    // Prefetch Surah 1 & 2 in background so user has full text immediately
-    val currentAyah = settings?.currentAyahId ?: 1
-    val currentSurah = QuranSurahDirectory.surahs.lastOrNull { it.startAyahGlobalId <= currentAyah }?.number ?: 1
+    var settings = settingsDao.getSettingsSync()
+    if (settings == null) {
+      settings = UserSettingsEntity()
+      settingsDao.saveSettings(settings)
+    }
+
+    // Apply configured audio cache cap and prune orphaned temp files
+    audioCacheManager.evictIfOverLimit(settings.cacheLimitMb)
+
+    // Roll daily counters when date changes
+    rollDailyStatsIfNeeded(settings)
+
+    // Prefetch only Surah 1, 2, and current surah if missing locally
+    val currentSurah = QuranSurahDirectory.surahs.lastOrNull { it.startAyahGlobalId <= settings.currentAyahId }?.number ?: 1
     prefetchSurahs(setOf(1, 2, currentSurah))
   }
 
+  private suspend fun rollDailyStatsIfNeeded(settings: UserSettingsEntity, nowMs: Long = System.currentTimeMillis()): UserSettingsEntity {
+    val today = SpacedRepetitionScheduler.todayDateKey(nowMs)
+    if (settings.dailyStatsDate != today) {
+      settingsDao.updateDailyCounters(0, 0, today)
+      return settings.copy(dailyNewCount = 0, dailyReviewedCount = 0, dailyStatsDate = today)
+    }
+    return settings
+  }
+
   fun prefetchSurahs(surahNumbers: Set<Int>) {
-    CoroutineScope(Dispatchers.IO).launch {
+    backgroundScope.launch {
       for (num in surahNumbers) {
         val count = quranDao.getAyahsCountForSurah(num)
         val info = QuranSurahDirectory.getSurahByNumber(num)
@@ -74,33 +124,164 @@ class QuranRepository(
   fun getAyahsRange(startId: Int, endId: Int): Flow<List<AyahEntity>> =
     quranDao.getAyahsRange(startId, endId)
 
-  suspend fun markDoneAndAdvance(currentAyahId: Int): Int = withContext(Dispatchers.IO) {
+  suspend fun getDownloadedSurahsCount(): Int = withContext(Dispatchers.IO) {
+    var complete = 0
+    for (surah in QuranSurahDirectory.surahs) {
+      val localCount = quranDao.getAyahsCountForSurah(surah.number)
+      if (localCount >= surah.numberOfAyahs) complete++
+    }
+    complete
+  }
+
+  /**
+   * Downloads any missing Hafs ('quran-uthmani') Surahs for complete offline access.
+   * Preserves all user progress and never fabricates Quran text.
+   */
+  suspend fun downloadAllMissingSurahs(
+    isCancelled: () -> Boolean,
+    onProgress: (OfflineDownloadProgress) -> Unit
+  ): OfflineDownloadProgress = withContext(Dispatchers.IO) {
+    val total = QuranSurahDirectory.surahs.size
+    var completed = 0
+    var failed = 0
+
+    for (surah in QuranSurahDirectory.surahs) {
+      if (isCancelled()) break
+      val existingCount = quranDao.getAyahsCountForSurah(surah.number)
+      if (existingCount >= surah.numberOfAyahs) {
+        completed++
+        onProgress(OfflineDownloadProgress(true, completed, total, failed, surah.nameEnglish))
+        continue
+      }
+      onProgress(OfflineDownloadProgress(true, completed, total, failed, surah.nameEnglish))
+      val ok = downloadSurahOnline(surah.number)
+      if (ok) {
+        completed++
+      } else {
+        failed++
+      }
+      onProgress(OfflineDownloadProgress(true, completed, total, failed, surah.nameEnglish))
+      delay(80L) // polite pacing to avoid rate limiting
+    }
+
+    val finalProgress = OfflineDownloadProgress(false, completed, total, failed, "")
+    onProgress(finalProgress)
+    finalProgress
+  }
+
+  private suspend fun incrementDailyStats(newAyahDelta: Int, reviewedDelta: Int, repetitionDelta: Int, nowMs: Long = System.currentTimeMillis()) {
+    val today = SpacedRepetitionScheduler.todayDateKey(nowMs)
+    val settings = rollDailyStatsIfNeeded(settingsDao.getSettingsSync() ?: UserSettingsEntity(), nowMs)
+    val updatedNew = settings.dailyNewCount + newAyahDelta
+    val updatedReviewed = settings.dailyReviewedCount + reviewedDelta
+    settingsDao.updateDailyCounters(updatedNew, updatedReviewed, today)
+
+    val existingHistory = progressDao.getDailyHistorySync(today) ?: DailyHistoryEntity(dateKey = today)
+    progressDao.upsertDailyHistory(
+      existingHistory.copy(
+        newAyahsCount = existingHistory.newAyahsCount + newAyahDelta,
+        reviewedAyahsCount = existingHistory.reviewedAyahsCount + reviewedDelta,
+        totalRepetitions = existingHistory.totalRepetitions + repetitionDelta
+      )
+    )
+  }
+
+  suspend fun markDoneAndAdvance(currentAyahId: Int, quality: ReviewQuality = ReviewQuality.GOOD): Int = withContext(Dispatchers.IO) {
+    val now = System.currentTimeMillis()
     val settings = settingsDao.getSettingsSync()
     val jumpStep = settings?.verseJumpStep?.coerceAtLeast(1) ?: 1
     val versesCount = settings?.versesCount?.coerceIn(1, 10) ?: 1
 
-    // Mark current group of verses as completed
+    var newlyCompleted = 0
+    var reviewed = 0
+
     for (i in 0 until versesCount) {
       val aId = (currentAyahId + i).coerceAtMost(6236)
-      quranDao.setAyahCompleted(aId, true)
+      val existing = progressDao.getProgressSync(aId) ?: AyahProgressEntity(ayahId = aId)
+      val wasCompleted = existing.isCompleted
+      val schedule = SpacedRepetitionScheduler.computeNext(existing, quality, now)
+      progressDao.upsert(
+        existing.copy(
+          isCompleted = schedule.isCompleted,
+          repetitionCount = existing.repetitionCount + 1,
+          lastReviewedTimestamp = now,
+          easeFactor = schedule.easeFactor,
+          intervalDays = schedule.intervalDays,
+          reviewRepetitions = schedule.reviewRepetitions,
+          nextReviewTimestamp = schedule.nextReviewTimestamp,
+          difficultyLevel = schedule.difficultyLevel
+        )
+      )
+      if (!wasCompleted && schedule.isCompleted) newlyCompleted++ else reviewed++
     }
 
-    // Calculate next starting ayah advancing by jumpStep
+    incrementDailyStats(newlyCompleted, reviewed, versesCount, now)
+
     val nextAyahId = (currentAyahId + jumpStep).coerceAtMost(6236)
     settingsDao.updateCurrentAyahId(nextAyahId)
 
-    // Automatically trigger cache for next window
     cacheSurroundingAyahs(nextAyahId)
-
     nextAyahId
   }
 
+  suspend fun reviewAyahWithQuality(ayahId: Int, quality: ReviewQuality) = withContext(Dispatchers.IO) {
+    val now = System.currentTimeMillis()
+    val existing = progressDao.getProgressSync(ayahId) ?: AyahProgressEntity(ayahId = ayahId)
+    val wasCompleted = existing.isCompleted
+    val schedule = SpacedRepetitionScheduler.computeNext(existing, quality, now)
+    progressDao.upsert(
+      existing.copy(
+        isCompleted = schedule.isCompleted,
+        repetitionCount = existing.repetitionCount + 1,
+        lastReviewedTimestamp = now,
+        easeFactor = schedule.easeFactor,
+        intervalDays = schedule.intervalDays,
+        reviewRepetitions = schedule.reviewRepetitions,
+        nextReviewTimestamp = schedule.nextReviewTimestamp,
+        difficultyLevel = schedule.difficultyLevel
+      )
+    )
+    incrementDailyStats(
+      newAyahDelta = if (!wasCompleted && schedule.isCompleted) 1 else 0,
+      reviewedDelta = if (wasCompleted || !schedule.isCompleted) 1 else 0,
+      repetitionDelta = 1,
+      nowMs = now
+    )
+  }
+
+  suspend fun toggleBookmark(ayahId: Int): Boolean = withContext(Dispatchers.IO) {
+    val existing = progressDao.getProgressSync(ayahId) ?: AyahProgressEntity(ayahId = ayahId)
+    val newBookmarked = !existing.isBookmarked
+    progressDao.upsert(
+      existing.copy(
+        isBookmarked = newBookmarked,
+        difficultyLevel = if (newBookmarked) maxOf(existing.difficultyLevel, 1) else existing.difficultyLevel,
+        lastReviewedTimestamp = if (existing.lastReviewedTimestamp == 0L) System.currentTimeMillis() else existing.lastReviewedTimestamp
+      )
+    )
+    newBookmarked
+  }
+
   suspend fun repeatAyah(currentAyahId: Int) = withContext(Dispatchers.IO) {
-    quranDao.incrementRepetition(currentAyahId)
+    val now = System.currentTimeMillis()
+    val existing = progressDao.getProgressSync(currentAyahId) ?: AyahProgressEntity(ayahId = currentAyahId)
+    progressDao.upsert(
+      existing.copy(
+        repetitionCount = existing.repetitionCount + 1,
+        lastReviewedTimestamp = now
+      )
+    )
+    incrementDailyStats(0, 1, 1, now)
   }
 
   suspend fun setAyahRepetitionCount(ayahId: Int, count: Int) = withContext(Dispatchers.IO) {
-    quranDao.setAyahRepetitionCount(ayahId, count.coerceAtLeast(0))
+    val existing = progressDao.getProgressSync(ayahId) ?: AyahProgressEntity(ayahId = ayahId)
+    progressDao.upsert(
+      existing.copy(
+        repetitionCount = count.coerceAtLeast(0),
+        lastReviewedTimestamp = System.currentTimeMillis()
+      )
+    )
   }
 
   suspend fun setCurrentAyah(ayahId: Int) = withContext(Dispatchers.IO) {
@@ -112,7 +293,11 @@ class QuranRepository(
   }
 
   suspend fun resetAllProgress() = withContext(Dispatchers.IO) {
-    quranDao.resetAllProgress()
+    progressDao.clearAll()
+    progressDao.clearDailyHistory()
+    quranDao.clearLegacyProgressColumns()
+    val today = SpacedRepetitionScheduler.todayDateKey()
+    settingsDao.updateDailyCounters(0, 0, today)
     settingsDao.updateCurrentAyahId(1)
   }
 
@@ -120,25 +305,45 @@ class QuranRepository(
     quranDao.getAllAyahsSync()
   }
 
-  suspend fun restoreBackup(backup: com.example.data.backup.ValidatedBackup) = withContext(Dispatchers.IO) {
+  suspend fun getAllProgressSync(): List<AyahProgressEntity> = withContext(Dispatchers.IO) {
+    progressDao.getAllProgressSync()
+  }
+
+  suspend fun restoreBackup(backup: ValidatedBackup) = withContext(Dispatchers.IO) {
     settingsDao.saveSettings(backup.settings)
-    quranDao.resetAllProgress()
+    progressDao.clearAll()
+    quranDao.clearLegacyProgressColumns()
+
+    val entities = mutableListOf<AyahProgressEntity>()
     for (item in backup.progress) {
       if (quranDao.getAyahByIdSync(item.id) == null) {
         val seed = QuranSeedData.initialAyahs.find { it.id == item.id }
-        if (seed != null) quranDao.insertAyah(seed)
+        if (seed != null) quranDao.insertAyahIgnoreConflict(seed)
       }
-      quranDao.updateAyahProgress(
-        id = item.id,
-        completed = item.isCompleted,
-        repetitionCount = item.repetitionCount,
-        timestamp = item.lastReviewedTimestamp
+      entities.add(
+        AyahProgressEntity(
+          ayahId = item.id,
+          isCompleted = item.isCompleted,
+          repetitionCount = item.repetitionCount,
+          lastReviewedTimestamp = item.lastReviewedTimestamp,
+          isBookmarked = item.isBookmarked,
+          easeFactor = item.easeFactor,
+          intervalDays = item.intervalDays,
+          reviewRepetitions = item.reviewRepetitions,
+          nextReviewTimestamp = item.nextReviewTimestamp,
+          difficultyLevel = item.difficultyLevel
+        )
       )
     }
+    if (entities.isNotEmpty()) {
+      progressDao.upsertAll(entities)
+    }
+    audioCacheManager.evictIfOverLimit(backup.settings.cacheLimitMb)
   }
 
   suspend fun updateSettings(settings: UserSettingsEntity) = withContext(Dispatchers.IO) {
     settingsDao.saveSettings(settings)
+    audioCacheManager.evictIfOverLimit(settings.cacheLimitMb)
   }
 
   suspend fun setUnlockDisplayEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
@@ -146,7 +351,7 @@ class QuranRepository(
   }
 
   suspend fun setCooldownMinutes(minutes: Int) = withContext(Dispatchers.IO) {
-    settingsDao.setCooldownMinutes(minutes)
+    settingsDao.setCooldownMinutes(minutes.coerceIn(0, 1440))
   }
 
   suspend fun setSelectedReciter(reciter: String) = withContext(Dispatchers.IO) {
@@ -158,7 +363,7 @@ class QuranRepository(
   }
 
   suspend fun setArabicFontSize(fontSize: Int) = withContext(Dispatchers.IO) {
-    settingsDao.setArabicFontSize(fontSize)
+    settingsDao.setArabicFontSize(fontSize.coerceIn(10, 54))
   }
 
   suspend fun setShowTranslation(show: Boolean) = withContext(Dispatchers.IO) {
@@ -170,7 +375,7 @@ class QuranRepository(
   }
 
   suspend fun setRepeatCountGoal(goal: Int) = withContext(Dispatchers.IO) {
-    settingsDao.setRepeatCountGoal(goal)
+    settingsDao.setRepeatCountGoal(goal.coerceIn(1, 50))
   }
 
   suspend fun setVersesCount(count: Int) = withContext(Dispatchers.IO) {
@@ -189,11 +394,50 @@ class QuranRepository(
     settingsDao.setVerseJumpStep(clampedStep)
   }
 
+  suspend fun setCacheLimitMb(limitMb: Int) = withContext(Dispatchers.IO) {
+    val clamped = limitMb.coerceIn(AudioCacheManager.MIN_CACHE_LIMIT_MB, AudioCacheManager.MAX_CACHE_LIMIT_MB)
+    settingsDao.setCacheLimitMb(clamped)
+    audioCacheManager.evictIfOverLimit(clamped)
+  }
+
+  suspend fun setRecitationPauseSeconds(seconds: Int) = withContext(Dispatchers.IO) {
+    settingsDao.setRecitationPauseSeconds(seconds.coerceIn(0, 10))
+  }
+
+  suspend fun setBlockRepeatCount(count: Int) = withContext(Dispatchers.IO) {
+    settingsDao.setBlockRepeatCount(count.coerceIn(1, 10))
+  }
+
+  suspend fun setWordHidePercent(percent: Int) = withContext(Dispatchers.IO) {
+    settingsDao.setWordHidePercent(percent.coerceIn(10, 80))
+  }
+
+  suspend fun setDailyTargets(newTarget: Int, reviewTarget: Int) = withContext(Dispatchers.IO) {
+    settingsDao.setDailyNewTarget(newTarget.coerceIn(1, 100))
+    settingsDao.setDailyReviewTarget(reviewTarget.coerceIn(1, 200))
+  }
+
+  suspend fun setQuietHoursEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
+    settingsDao.setQuietHoursEnabled(enabled)
+  }
+
+  suspend fun setQuietHoursWindow(startMinutes: Int, endMinutes: Int) = withContext(Dispatchers.IO) {
+    settingsDao.setQuietHoursWindow(startMinutes.coerceIn(0, 1439), endMinutes.coerceIn(0, 1439))
+  }
+
+  suspend fun snoozeForMinutes(minutes: Int) = withContext(Dispatchers.IO) {
+    val until = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
+    settingsDao.setSnoozeUntil(until)
+  }
+
+  suspend fun setSkipNextUnlock(skip: Boolean) = withContext(Dispatchers.IO) {
+    settingsDao.setSkipNextUnlock(skip)
+  }
+
   private fun isValidAyah(ayah: AyahEntity): Boolean {
-    // If it has corrupted dummy placeholder text that isn't true Bismillah
     if (ayah.textArabic.trim() == "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ") {
       return (ayah.surahNumber == 1 && ayah.ayahNumberInSurah == 1) ||
-             (ayah.surahNumber == 27 && ayah.ayahNumberInSurah == 30)
+        (ayah.surahNumber == 27 && ayah.ayahNumberInSurah == 30)
     }
     return ayah.textArabic.isNotBlank()
   }
@@ -202,11 +446,9 @@ class QuranRepository(
     val safeCount = count.coerceIn(1, 10)
     val neededIds = (0 until safeCount).map { (startAyahId + it).coerceAtMost(6236) }.distinct()
 
-    // Query existing ayahs from database
     val existing = quranDao.getAyahsRangeSync(neededIds.first(), neededIds.last())
       .filter { neededIds.contains(it.id) && isValidAyah(it) }
 
-    // If any are missing or corrupted, identify the required surahs and download them online
     val missingIds = neededIds.filter { id -> existing.none { it.id == id } }
     if (missingIds.isNotEmpty()) {
       val surahsToFetch = missingIds.mapNotNull { id ->
@@ -218,7 +460,6 @@ class QuranRepository(
       }
     }
 
-    // Re-query from database after fetch
     val updated = quranDao.getAyahsRangeSync(neededIds.first(), neededIds.last())
       .filter { neededIds.contains(it.id) && isValidAyah(it) }
       .sortedBy { it.id }
@@ -227,9 +468,52 @@ class QuranRepository(
       return@withContext updated
     }
 
-    // Fallback if network was offline
     neededIds.mapNotNull { id ->
       QuranSeedData.initialAyahs.find { it.id == id } ?: getAyahOrFallback(id)
+    }
+  }
+
+  /**
+   * Atomically evaluates unlock enablement, skip-next-session, snooze, quiet hours, and
+   * clock-skew-safe cooldown under a mutex, recording the trigger timestamp if allowed.
+   */
+  suspend fun evaluateAndConsumeUnlockTrigger(
+    nowMs: Long = System.currentTimeMillis(),
+    minuteOfDay: Int = currentMinuteOfDay(nowMs)
+  ): UnlockTriggerDecision = withContext(Dispatchers.IO) {
+    unlockMutex.withLock {
+      val settings = settingsDao.getSettingsSync() ?: return@withLock UnlockTriggerDecision(true)
+      if (!settings.unlockDisplayEnabled) {
+        return@withLock UnlockTriggerDecision(false, "disabled")
+      }
+      if (settings.skipNextUnlock) {
+        settingsDao.setSkipNextUnlock(false)
+        return@withLock UnlockTriggerDecision(false, "skipped_once")
+      }
+      if (settings.snoozeUntilTimestamp > nowMs) {
+        return@withLock UnlockTriggerDecision(false, "snoozed")
+      }
+      if (
+        QuietHoursEvaluator.isInsideQuietWindow(
+          enabled = settings.quietHoursEnabled,
+          minuteOfDay = minuteOfDay,
+          startMinutes = settings.quietHoursStartMinutes,
+          endMinutes = settings.quietHoursEndMinutes
+        )
+      ) {
+        return@withLock UnlockTriggerDecision(false, "quiet_hours")
+      }
+      if (settings.cooldownMinutes > 0 && settings.lastUnlockTriggeredTimestamp > 0L) {
+        val elapsed = nowMs - settings.lastUnlockTriggeredTimestamp
+        val cooldownMillis = settings.cooldownMinutes * 60_000L
+        // Guard against clock jumping backwards (elapsed < 0 means allow trigger and reset timestamp)
+        if (elapsed in 0 until cooldownMillis) {
+          return@withLock UnlockTriggerDecision(false, "cooldown")
+        }
+      }
+
+      settingsDao.updateLastUnlockTimestamp(nowMs)
+      UnlockTriggerDecision(true)
     }
   }
 
@@ -240,19 +524,14 @@ class QuranRepository(
   suspend fun isCooldownActive(): Boolean = withContext(Dispatchers.IO) {
     val settings = settingsDao.getSettingsSync() ?: return@withContext false
     if (!settings.unlockDisplayEnabled) return@withContext true
+    if (settings.snoozeUntilTimestamp > System.currentTimeMillis()) return@withContext true
     if (settings.cooldownMinutes <= 0) return@withContext false
 
     val lastTrigger = settings.lastUnlockTriggeredTimestamp
+    if (lastTrigger <= 0L) return@withContext false
     val elapsed = System.currentTimeMillis() - lastTrigger
-    val cooldownMillis = settings.cooldownMinutes * 60 * 1000L
-    elapsed < cooldownMillis
-  }
-
-  private suspend fun calculateNextAyahId(currentId: Int): Int {
-    val all = quranDao.getAllAyahs().firstOrNull() ?: emptyList()
-    val sortedIds = all.map { it.id }.sorted()
-    val nextInLocal = sortedIds.firstOrNull { it > currentId }
-    return nextInLocal ?: sortedIds.firstOrNull() ?: 1
+    val cooldownMillis = settings.cooldownMinutes * 60_000L
+    elapsed in 0 until cooldownMillis
   }
 
   suspend fun getAyahOrFallback(id: Int): AyahEntity? = withContext(Dispatchers.IO) {
@@ -263,14 +542,13 @@ class QuranRepository(
 
     val seed = QuranSeedData.initialAyahs.find { it.id == id }
     if (seed != null) {
-      quranDao.insertAyah(seed)
-      return@withContext seed
+      quranDao.insertAyahIgnoreConflict(seed)
+      return@withContext quranDao.getAyahByIdSync(id) ?: seed
     }
 
     val surahInfo = QuranSurahDirectory.surahs.lastOrNull { it.startAyahGlobalId <= id }
       ?: QuranSurahDirectory.surahs.first()
 
-    // Try downloading the surah
     val success = downloadSurahOnline(surahInfo.number)
     if (success) {
       val fetched = quranDao.getAyahByIdSync(id)
@@ -279,7 +557,6 @@ class QuranRepository(
       }
     }
 
-    // Offline safe representation (do NOT pollute the database with duplicate dummy Bismillah)
     val offset = (id - surahInfo.startAyahGlobalId) + 1
     val reciter = settingsDao.getSettingsSync()?.selectedReciter ?: "Husary_128kbps"
     AyahEntity(
@@ -296,27 +573,20 @@ class QuranRepository(
     )
   }
 
-  /**
-   * Permanently caches current Ayah and the previous/next 10 ayahs, including text and audio.
-   */
   suspend fun cacheSurroundingAyahs(centerAyahId: Int) = withContext(Dispatchers.IO) {
-    val startId = (centerAyahId - 10).coerceAtLeast(1)
-    val endId = centerAyahId + 10
     val settings = settingsDao.getSettingsSync()
     val reciter = settings?.selectedReciter ?: "Husary_128kbps"
     val cacheAudio = settings?.offlineAudioCacheEnabled ?: true
+    if (!cacheAudio) return@withContext
 
+    audioCacheManager.setCacheLimitMb(settings?.cacheLimitMb ?: AudioCacheManager.DEFAULT_CACHE_LIMIT_MB)
+    val startId = (centerAyahId - 5).coerceAtLeast(1)
+    val endId = (centerAyahId + 5).coerceAtMost(6236)
     val ayahs = quranDao.getAyahsRangeSync(startId, endId)
-    if (cacheAudio) {
-      for (ayah in ayahs) {
-        if (!audioCacheManager.isAudioCached(ayah.surahNumber, ayah.ayahNumberInSurah, reciter)) {
-          audioCacheManager.cacheAudioForAyah(
-            ayah.surahNumber,
-            ayah.ayahNumberInSurah,
-            reciter,
-            ayah.audioUrl
-          )
-        }
+    for (ayah in ayahs) {
+      if (!audioCacheManager.isAudioCached(ayah.surahNumber, ayah.ayahNumberInSurah, reciter)) {
+        val url = QuranSeedData.formatAudioUrl(ayah.surahNumber, ayah.ayahNumberInSurah, reciter)
+        audioCacheManager.cacheAudioForAyah(ayah.surahNumber, ayah.ayahNumberInSurah, reciter, url)
       }
     }
   }
@@ -345,16 +615,22 @@ class QuranRepository(
             audioUrl = QuranSeedData.formatAudioUrl(surahNumber, remoteAyah.numberInSurah)
           )
         }
-        quranDao.insertAyahs(entities)
+        // Immutable content write — NEVER overwrites ayah_progress!
+        quranDao.upsertAyahContentPreservingProgress(entities)
         true
       } else {
-        com.example.diagnostics.AppLogger.warn("QuranRepository", "Surah $surahNumber download failed: HTTP ${response.code()}")
+        AppLogger.warn("QuranRepository", "Surah $surahNumber download failed: HTTP ${response.code()}")
         false
       }
     } catch (e: Exception) {
-      com.example.diagnostics.AppLogger.error("QuranRepository", "Error downloading Surah $surahNumber", e)
+      AppLogger.error("QuranRepository", "Error downloading Surah $surahNumber", e)
       false
     }
+  }
+
+  private fun currentMinuteOfDay(nowMs: Long): Int {
+    val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+    return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
   }
 
   companion object {
@@ -365,7 +641,7 @@ class QuranRepository(
       return INSTANCE ?: synchronized(this) {
         val db = QuranDatabase.getDatabase(context)
         val cacheManager = AudioCacheManager(context)
-        val instance = QuranRepository(db.quranDao(), db.settingsDao(), cacheManager)
+        val instance = QuranRepository(db.quranDao(), db.ayahProgressDao(), db.settingsDao(), cacheManager)
         INSTANCE = instance
         instance
       }

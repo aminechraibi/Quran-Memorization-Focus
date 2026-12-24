@@ -127,7 +127,7 @@ fun CompactStepper(
       color = valueColor,
       maxLines = 1,
       textAlign = TextAlign.Center,
-      modifier = Modifier.widthIn(min = 28.dp)
+      modifier = Modifier.widthIn(min = 34.dp)
     )
 
     IconButton(

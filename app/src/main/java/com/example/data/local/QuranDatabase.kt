@@ -9,10 +9,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-@Database(entities = [AyahEntity::class, UserSettingsEntity::class], version = 2, exportSchema = false)
+@Database(
+  entities = [
+    AyahEntity::class,
+    AyahProgressEntity::class,
+    DailyHistoryEntity::class,
+    UserSettingsEntity::class
+  ],
+  version = 3,
+  exportSchema = true
+)
 abstract class QuranDatabase : RoomDatabase() {
 
   abstract fun quranDao(): QuranDao
+  abstract fun ayahProgressDao(): AyahProgressDao
   abstract fun settingsDao(): SettingsDao
 
   companion object {
@@ -26,17 +36,20 @@ abstract class QuranDatabase : RoomDatabase() {
           QuranDatabase::class.java,
           "quran_memorizer_db"
         )
+          .addMigrations(
+            QuranMigrations.MIGRATION_1_2,
+            QuranMigrations.MIGRATION_2_3
+          )
           .addCallback(object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
               super.onCreate(db)
               scope?.launch(Dispatchers.IO) {
                 val database = getDatabase(context)
-                database.quranDao().insertAyahs(QuranSeedData.initialAyahs)
+                database.quranDao().insertAyahsIgnoreConflict(QuranSeedData.initialAyahs)
                 database.settingsDao().saveSettings(UserSettingsEntity())
               }
             }
           })
-          .fallbackToDestructiveMigration()
           .build()
         INSTANCE = instance
         instance

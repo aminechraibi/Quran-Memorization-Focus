@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -29,28 +27,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -81,19 +67,27 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.AudioPlayerState
 import com.example.data.local.AyahEntity
 import com.example.data.local.UserSettingsEntity
+import com.example.memorization.ReviewQuality
+import com.example.memorization.SimilarVerseFinder
+import com.example.ui.components.AudioPlayerSection
+import com.example.ui.components.AyahNumberCircle
+import com.example.ui.components.BottomActionButtons
+import com.example.ui.components.RecallExercisesDialog
+import com.example.ui.components.RepetitionStepperBadge
+import com.example.ui.components.SnoozeSkipDialog
+import com.example.ui.components.TopUnlockBar
+import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.appendArabicTokenWithHighlighting
+import com.example.ui.text.resolveLinkingColor
 import com.example.ui.theme.EmeraldDark
-import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.GoldPrimary
-import com.example.ui.theme.RepeatAmber
-import com.example.ui.theme.SuccessGreen
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -111,13 +105,7 @@ private val WAQF_MARKS = setOf(
 )
 
 private val STANDALONE_WAQF_TEXT_TOKENS = setOf(
-  "مـ",
-  "م",
-  "لا",
-  "ج",
-  "صلى",
-  "قلى",
-  "س"
+  "مـ", "م", "لا", "ج", "صلى", "قلى", "س"
 )
 
 /**
@@ -145,7 +133,7 @@ internal fun splitTrailingWaqf(token: String): Pair<String, String> {
 }
 
 /**
- * Selects a random subset of memorizable words (~40% per ayah) to hide for fill-in-the-blank practice.
+ * Selects a random subset of memorizable words per ayah to hide for fill-in-the-blank practice.
  * Never selects Quranic pause marks (Waqf signs) and always leaves at least one anchor word visible
  * per ayah with 2+ memorizable words.
  */
@@ -155,6 +143,7 @@ internal fun pickRandomOccludedWords(
   random: Random = Random.Default
 ): Set<String> {
   val hidden = mutableSetOf<String>()
+  val safeFraction = hideFraction.coerceIn(0.1f, 1.0f)
   ayahs.forEach { ayah ->
     val words = ayah.textArabic
       .replace("۝", "")
@@ -167,9 +156,8 @@ internal fun pickRandomOccludedWords(
     }
     if (eligibleIndices.isEmpty()) return@forEach
     val maxHide = (eligibleIndices.size - 1).coerceAtLeast(1)
-    val countToHide = (eligibleIndices.size * hideFraction).roundToInt().coerceIn(1, maxHide)
-    val pickedIndices = eligibleIndices.shuffled(random).take(countToHide)
-    pickedIndices.forEach { idx ->
+    val countToHide = (eligibleIndices.size * safeFraction).roundToInt().coerceIn(1, maxHide)
+    eligibleIndices.shuffled(random).take(countToHide).forEach { idx ->
       hidden.add("${ayah.id}_$idx")
     }
   }
@@ -177,39 +165,25 @@ internal fun pickRandomOccludedWords(
 }
 
 /**
- * Islamic circular medallion with the Ayah number centered inside.
+ * Hides every eligible word except the first memorizable word of each ayah (First-Word Recall mode).
  */
-@Composable
-fun AyahNumberCircle(
-  number: Int,
-  modifier: Modifier = Modifier,
-  size: Dp = 36.dp
-) {
-  Box(
-    modifier = modifier
-      .size(size)
-      .clip(CircleShape)
-      .background(Color(0xFF14382B))
-      .border(1.6.dp, GoldPrimary, CircleShape),
-    contentAlignment = Alignment.Center
-  ) {
-    Box(
-      modifier = Modifier
-        .size((size.value * 0.78f).dp)
-        .border(0.9.dp, GoldLight.copy(alpha = 0.7f), CircleShape),
-      contentAlignment = Alignment.Center
-    ) {
-      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Text(
-          text = "$number",
-          color = GoldLight,
-          fontSize = (size.value * 0.40f).sp,
-          fontWeight = FontWeight.Bold,
-          textAlign = TextAlign.Center
-        )
-      }
+internal fun pickFirstWordRecallHiddenKeys(ayahs: List<AyahEntity>): Set<String> {
+  val hidden = mutableSetOf<String>()
+  ayahs.forEach { ayah ->
+    val words = ayah.textArabic
+      .replace("۝", "")
+      .trim()
+      .split(Regex("\\s+"))
+      .filter { it.isNotBlank() }
+    val eligibleIndices = words.indices.filter { idx ->
+      val token = words[idx]
+      !isStandaloneWaqfToken(token) && splitTrailingWaqf(token).first.isNotBlank()
+    }
+    eligibleIndices.drop(1).forEach { idx ->
+      hidden.add("${ayah.id}_$idx")
     }
   }
+  return hidden
 }
 
 @Composable
@@ -219,11 +193,20 @@ fun MemorizeUnlockScreen(
   settings: UserSettingsEntity,
   audioState: AudioPlayerState,
   isTestMode: Boolean = false,
+  isBookmarked: Boolean = false,
+  nextVerseHint: AyahEntity? = null,
+  similarVerses: List<SimilarVerseFinder.SimilarVerseMatch> = emptyList(),
+  highlightLinkingWords: Boolean = false,
+  linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
   onFontSizeChanged: (Int) -> Unit = {},
+  onWordHidePercentChanged: (Int) -> Unit = {},
   onCycleAudioSpeed: () -> Unit = {},
+  onToggleBookmark: (Int) -> Unit = {},
+  onSnoozeClicked: (Int) -> Unit = {},
+  onSkipSessionClicked: () -> Unit = {},
   onIncrementRepetition: () -> Unit = {},
   onDecrementRepetition: () -> Unit = {},
-  onDoneClicked: () -> Unit,
+  onDoneClicked: (ReviewQuality) -> Unit,
   onRepeatClicked: () -> Unit,
   onPreviousClicked: () -> Unit,
   onNextClicked: () -> Unit,
@@ -240,26 +223,53 @@ fun MemorizeUnlockScreen(
   val primaryAyah = displayAyahs.firstOrNull() ?: ayah
   val displayIdsKey = remember(displayAyahs) { displayAyahs.map { it.id } }
 
-  // Fill-in-the-blank / occlusion state
   var isOcclusionActive by remember { mutableStateOf(false) }
+  var isFirstWordMode by remember { mutableStateOf(false) }
   var hiddenWordKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+  var selectedQuality by remember { mutableStateOf(ReviewQuality.GOOD) }
+  var showSnoozeSkipDialog by remember { mutableStateOf(false) }
+  var showExercisesDialog by remember { mutableStateOf(false) }
 
   LaunchedEffect(displayIdsKey) {
     isOcclusionActive = false
+    isFirstWordMode = false
     hiddenWordKeys = emptySet()
+    selectedQuality = ReviewQuality.GOOD
     if (displayAyahs.isNotEmpty() && audioState.selectedStartIndex !in displayAyahs.indices) {
       onSelectAudioStartVerse(0)
     }
   }
 
-  val toggleOcclusion = {
-    if (isOcclusionActive) {
+  val activeHideFraction = (settings.wordHidePercent.coerceIn(10, 80)) / 100f
+
+  val toggleRandomOcclusion = {
+    if (isOcclusionActive && !isFirstWordMode) {
       isOcclusionActive = false
       hiddenWordKeys = emptySet()
     } else {
-      hiddenWordKeys = pickRandomOccludedWords(displayAyahs)
+      isFirstWordMode = false
+      hiddenWordKeys = pickRandomOccludedWords(displayAyahs, hideFraction = activeHideFraction)
       isOcclusionActive = hiddenWordKeys.isNotEmpty()
     }
+  }
+
+  val toggleFirstWordRecall = {
+    if (isOcclusionActive && isFirstWordMode) {
+      isOcclusionActive = false
+      isFirstWordMode = false
+      hiddenWordKeys = emptySet()
+    } else {
+      isFirstWordMode = true
+      hiddenWordKeys = pickFirstWordRecallHiddenKeys(displayAyahs)
+      isOcclusionActive = hiddenWordKeys.isNotEmpty()
+    }
+  }
+
+  val applyHidePercentage: (Int) -> Unit = { pct ->
+    onWordHidePercentChanged(pct)
+    isFirstWordMode = false
+    hiddenWordKeys = pickRandomOccludedWords(displayAyahs, hideFraction = pct / 100f)
+    isOcclusionActive = hiddenWordKeys.isNotEmpty()
   }
 
   val revealWord: (String) -> Unit = { key ->
@@ -267,6 +277,7 @@ fun MemorizeUnlockScreen(
     hiddenWordKeys = updated
     if (updated.isEmpty()) {
       isOcclusionActive = false
+      isFirstWordMode = false
     }
   }
 
@@ -275,11 +286,7 @@ fun MemorizeUnlockScreen(
       .fillMaxSize()
       .background(
         brush = Brush.verticalGradient(
-          colors = listOf(
-            Color(0xFF071B14),
-            Color(0xFF0D281E),
-            Color(0xFF081611)
-          )
+          colors = listOf(Color(0xFF071B14), Color(0xFF0D281E), Color(0xFF081611))
         )
       )
   ) {
@@ -291,20 +298,22 @@ fun MemorizeUnlockScreen(
         .padding(horizontal = 16.dp, vertical = 6.dp),
       verticalArrangement = Arrangement.SpaceBetween
     ) {
-      // 1. FIXED TOP SECTION
+      // 1. TOP BAR + METADATA + ACTIVE RECALL CONTROLS
       Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         TopUnlockBar(
           ayah = primaryAyah,
           isTestMode = isTestMode,
           fontSize = settings.arabicFontSizeSp,
+          isBookmarked = isBookmarked,
           onFontSizeChanged = onFontSizeChanged,
+          onToggleBookmark = { primaryAyah?.let { onToggleBookmark(it.id) } },
+          onOpenSnoozeSkip = { showSnoozeSkipDialog = true },
           onClose = onDismiss
         )
-
-        Spacer(modifier = Modifier.height(6.dp))
 
         if (displayAyahs.isNotEmpty()) {
           val first = displayAyahs.first()
@@ -353,70 +362,149 @@ fun MemorizeUnlockScreen(
             )
           }
 
-          Spacer(modifier = Modifier.height(6.dp))
-
-          // Fill-in-the-blank / Occlusion Toggle Bar
+          // Compact horizontally scrollable recall toolbar (zero crowding/overlap)
           Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
           ) {
             Surface(
-              onClick = toggleOcclusion,
-              modifier = Modifier.testTag("occlusion_toggle_button"),
+              onClick = toggleRandomOcclusion,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("occlusion_toggle_button"),
               shape = RoundedCornerShape(12.dp),
-              color = if (isOcclusionActive) GoldPrimary.copy(alpha = 0.22f) else Color(0xFF142B24),
+              color = if (isOcclusionActive && !isFirstWordMode) GoldPrimary.copy(alpha = 0.22f) else Color(0xFF142B24),
               border = BorderStroke(
                 1.dp,
-                if (isOcclusionActive) GoldLight else GoldPrimary.copy(alpha = 0.35f)
+                if (isOcclusionActive && !isFirstWordMode) GoldLight else GoldPrimary.copy(alpha = 0.35f)
               )
             ) {
               Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Icon(
-                  imageVector = if (isOcclusionActive) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                  imageVector = if (isOcclusionActive && !isFirstWordMode) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                   contentDescription = if (isOcclusionActive) "Show all words" else "Hide random words",
-                  tint = if (isOcclusionActive) GoldLight else Color(0xFFD4E6DF),
-                  modifier = Modifier.size(16.dp)
+                  tint = if (isOcclusionActive && !isFirstWordMode) GoldLight else Color(0xFFD4E6DF),
+                  modifier = Modifier.size(15.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                  text = if (isOcclusionActive) {
-                    "Show All (${hiddenWordKeys.size} hidden)"
-                  } else {
-                    "Hide Random Words"
-                  },
-                  color = if (isOcclusionActive) GoldLight else Color(0xFFD4E6DF),
-                  fontSize = 12.sp,
+                  text = if (isOcclusionActive && !isFirstWordMode) "Show (${hiddenWordKeys.size})" else "Hide ${settings.wordHidePercent}%",
+                  color = if (isOcclusionActive && !isFirstWordMode) GoldLight else Color(0xFFD4E6DF),
+                  fontSize = 11.sp,
                   fontWeight = FontWeight.SemiBold,
-                  maxLines = 1
+                  maxLines = 1,
+                  softWrap = false
                 )
               }
             }
 
-            if (isOcclusionActive) {
-              Text(
-                text = "Tap a blank to reveal",
-                color = GoldLight.copy(alpha = 0.72f),
-                fontSize = 11.sp,
-                maxLines = 1
+            Surface(
+              onClick = toggleFirstWordRecall,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("first_word_recall_button"),
+              shape = RoundedCornerShape(12.dp),
+              color = if (isOcclusionActive && isFirstWordMode) GoldPrimary.copy(alpha = 0.22f) else Color(0xFF142B24),
+              border = BorderStroke(
+                1.dp,
+                if (isOcclusionActive && isFirstWordMode) GoldLight else GoldPrimary.copy(alpha = 0.3f)
               )
-            } else if (first.surahNumber != 9 && first.ayahNumberInSurah != 1) {
-              Text(
-                text = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
-                color = GoldLight.copy(alpha = 0.85f),
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(
+                  imageVector = Icons.Default.FormatListNumbered,
+                  contentDescription = "First-word recall mode",
+                  tint = if (isOcclusionActive && isFirstWordMode) GoldLight else Color(0xFFD4E6DF),
+                  modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                  text = "1st Word",
+                  color = if (isOcclusionActive && isFirstWordMode) GoldLight else Color(0xFFD4E6DF),
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  softWrap = false
+                )
+              }
             }
+
+            listOf(20, 40, 60, 80).forEach { pct ->
+              val selected = settings.wordHidePercent == pct && isOcclusionActive && !isFirstWordMode
+              Surface(
+                onClick = { applyHidePercentage(pct) },
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("hide_pct_chip_$pct"),
+                shape = RoundedCornerShape(10.dp),
+                color = if (selected) GoldPrimary.copy(alpha = 0.28f) else Color(0xFF10241E),
+                border = BorderStroke(1.dp, if (selected) GoldLight else Color.White.copy(alpha = 0.14f))
+              ) {
+                Text(
+                  text = "$pct%",
+                  color = if (selected) GoldLight else Color(0xFFC5DDD4),
+                  fontSize = 11.sp,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  maxLines = 1,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                )
+              }
+            }
+
+            Surface(
+              onClick = { showExercisesDialog = true },
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("recall_exercises_button"),
+              shape = RoundedCornerShape(12.dp),
+              color = Color(0xFF142B24),
+              border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.3f))
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(
+                  imageVector = Icons.Default.CompareArrows,
+                  contentDescription = "Connection and similar verses",
+                  tint = GoldLight,
+                  modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                  text = "Compare",
+                  color = Color(0xFFD4E6DF),
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  softWrap = false
+                )
+              }
+            }
+          }
+
+          if (!isOcclusionActive && first.surahNumber != 9 && first.ayahNumberInSurah != 1) {
+            Text(
+              text = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
+              color = GoldLight.copy(alpha = 0.85f),
+              fontSize = 14.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
           }
         }
       }
 
-      // 2. MIDDLE SECTION: Scrollable Arabic text with optional random word occlusion
+      // 2. MIDDLE: Prioritized Scrollable Uthmani Quran Text
       if (displayAyahs.isNotEmpty()) {
         Card(
           modifier = Modifier
@@ -425,9 +513,7 @@ fun MemorizeUnlockScreen(
             .padding(vertical = 6.dp)
             .testTag("ayah_arabic_card"),
           shape = RoundedCornerShape(22.dp),
-          colors = CardDefaults.cardColors(
-            containerColor = Color(0xFF102820).copy(alpha = 0.95f)
-          ),
+          colors = CardDefaults.cardColors(containerColor = Color(0xFF102820).copy(alpha = 0.95f)),
           border = BorderStroke(1.2.dp, GoldPrimary.copy(alpha = 0.35f))
         ) {
           val ayahScrollState = rememberScrollState()
@@ -450,11 +536,17 @@ fun MemorizeUnlockScreen(
               )
             }
 
+            val linkingColor = remember(linkingWordsColorHex) {
+              resolveLinkingColor(linkingWordsColorHex, onDarkSurface = true)
+            }
+
             val (annotatedString, inlineContentMap) = remember(
               displayAyahs,
               isOcclusionActive,
               hiddenWordKeys,
               settings.arabicFontSizeSp,
+              highlightLinkingWords,
+              linkingColor,
               density
             ) {
               val contentMap = mutableMapOf<String, InlineTextContent>()
@@ -466,11 +558,7 @@ fun MemorizeUnlockScreen(
                   words.forEachIndexed { wordIdx, word ->
                     val key = "${itemAyah.id}_$wordIdx"
                     val isWaqfOnly = isStandaloneWaqfToken(word)
-                    val (baseWord, trailingWaqf) = if (isWaqfOnly) {
-                      "" to word
-                    } else {
-                      splitTrailingWaqf(word)
-                    }
+                    val (baseWord, trailingWaqf) = if (isWaqfOnly) "" to word else splitTrailingWaqf(word)
 
                     if (!isWaqfOnly && isOcclusionActive && key in hiddenWordKeys && baseWord.isNotBlank()) {
                       val slotId = "occluded_$key"
@@ -515,26 +603,18 @@ fun MemorizeUnlockScreen(
                         }
                       }
                       if (trailingWaqf.isNotEmpty()) {
-                        withStyle(SpanStyle(color = GoldLight)) {
-                          append(trailingWaqf)
-                        }
-                      }
-                    } else if (isWaqfOnly) {
-                      withStyle(SpanStyle(color = GoldLight)) {
-                        append(word)
-                      }
-                    } else if (trailingWaqf.isNotEmpty()) {
-                      append(baseWord)
-                      withStyle(SpanStyle(color = GoldLight)) {
-                        append(trailingWaqf)
+                        withStyle(SpanStyle(color = GoldLight)) { append(trailingWaqf) }
                       }
                     } else {
-                      append(word)
+                      appendArabicTokenWithHighlighting(
+                        rawToken = word,
+                        highlightLinkingWords = highlightLinkingWords,
+                        linkingColor = linkingColor,
+                        waqfColor = GoldLight
+                      )
                     }
 
-                    if (wordIdx < words.lastIndex) {
-                      append(" ")
-                    }
+                    if (wordIdx < words.lastIndex) append(" ")
                   }
 
                   append("\u200F\u00A0")
@@ -553,10 +633,7 @@ fun MemorizeUnlockScreen(
                       modifier = Modifier.testTag("ayah_number_circle")
                     )
                   }
-
-                  if (ayahIdx < displayAyahs.size - 1) {
-                    append(" \u200F")
-                  }
+                  if (ayahIdx < displayAyahs.size - 1) append(" \u200F")
                 }
               }
               built to contentMap
@@ -578,16 +655,14 @@ fun MemorizeUnlockScreen(
         }
       } else {
         Box(
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
+          modifier = Modifier.weight(1f).fillMaxWidth(),
           contentAlignment = Alignment.Center
         ) {
           CircularProgressIndicator(color = GoldPrimary)
         }
       }
 
-      // 3. FIXED BOTTOM SECTION: Audio Player + Navigation + Repeat/Done
+      // 3. COMPACT BOTTOM AUDIO + NAVIGATION + SM-2 DONE/REPEAT
       Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -659,538 +734,35 @@ fun MemorizeUnlockScreen(
         }
 
         BottomActionButtons(
+          selectedQuality = selectedQuality,
+          onSelectQuality = { selectedQuality = it },
           onDoneClicked = onDoneClicked,
           onRepeatClicked = onRepeatClicked
         )
       }
     }
   }
-}
 
-@Composable
-private fun TopUnlockBar(
-  ayah: AyahEntity?,
-  isTestMode: Boolean,
-  fontSize: Int,
-  onFontSizeChanged: (Int) -> Unit,
-  onClose: () -> Unit
-) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(vertical = 2.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.SpaceBetween
-  ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier.weight(1f)
-    ) {
-      Box(
-        modifier = Modifier
-          .size(34.dp)
-          .clip(CircleShape)
-          .background(GoldPrimary.copy(alpha = 0.2f)),
-        contentAlignment = Alignment.Center
-      ) {
-        Text(
-          text = ayah?.surahNameArabic?.take(2) ?: "قر",
-          color = GoldLight,
-          fontSize = 13.sp,
-          fontWeight = FontWeight.Bold
-        )
-      }
-      Spacer(modifier = Modifier.width(8.dp))
-      Column {
-        Text(
-          text = if (isTestMode) "Test Unlock Mode" else "Unlock Memorization",
-          color = Color.White,
-          fontSize = 14.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-        Text(
-          text = ayah?.let { "${it.surahNameEnglish} : Ayah ${it.ayahNumberInSurah}" } ?: "Loading...",
-          color = GoldLight,
-          fontSize = 11.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-      }
-    }
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-          .clip(RoundedCornerShape(12.dp))
-          .background(Color.White.copy(alpha = 0.1f))
-          .border(0.8.dp, GoldPrimary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-          .padding(horizontal = 2.dp)
-      ) {
-        Box(
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clickable { onFontSizeChanged((fontSize - 2).coerceAtLeast(10)) }
-            .padding(horizontal = 6.dp, vertical = 6.dp)
-            .testTag("decrease_font_size_button"),
-          contentAlignment = Alignment.Center
-        ) {
-          Text("A-", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-
-        Text(
-          text = "${fontSize}sp",
-          color = Color.White,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.Medium,
-          modifier = Modifier.padding(horizontal = 2.dp)
-        )
-
-        Box(
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clickable { onFontSizeChanged((fontSize + 2).coerceAtMost(48)) }
-            .padding(horizontal = 6.dp, vertical = 6.dp)
-            .testTag("increase_font_size_button"),
-          contentAlignment = Alignment.Center
-        ) {
-          Text("A+", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-      }
-
-      Spacer(modifier = Modifier.width(4.dp))
-
-      IconButton(
-        onClick = onClose,
-        modifier = Modifier.testTag("close_unlock_screen_button")
-      ) {
-        Box(
-          modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.1f)),
-          contentAlignment = Alignment.Center
-        ) {
-          Icon(
-            imageVector = Icons.Default.Close,
-            contentDescription = "Close",
-            tint = Color.White,
-            modifier = Modifier.size(18.dp)
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun RepetitionStepperBadge(
-  currentCount: Int,
-  goal: Int,
-  onIncrement: () -> Unit,
-  onDecrement: () -> Unit
-) {
-  val isGoalReached = currentCount >= goal
-
-  Row(
-    modifier = Modifier
-      .clip(RoundedCornerShape(14.dp))
-      .background(if (isGoalReached) SuccessGreen.copy(alpha = 0.2f) else RepeatAmber.copy(alpha = 0.2f))
-      .border(
-        1.dp,
-        if (isGoalReached) SuccessGreen else RepeatAmber.copy(alpha = 0.6f),
-        RoundedCornerShape(14.dp)
-      )
-      .padding(horizontal = 6.dp, vertical = 2.dp),
-    verticalAlignment = Alignment.CenterVertically
-  ) {
-    Icon(
-      imageVector = if (isGoalReached) Icons.Default.CheckCircle else Icons.Default.Repeat,
-      contentDescription = null,
-      tint = if (isGoalReached) Color(0xFF66BB6A) else Color(0xFFFFB74D),
-      modifier = Modifier.size(13.dp)
+  if (showSnoozeSkipDialog) {
+    SnoozeSkipDialog(
+      onSnooze = { mins ->
+        showSnoozeSkipDialog = false
+        onSnoozeClicked(mins)
+      },
+      onSkipNext = {
+        showSnoozeSkipDialog = false
+        onSkipSessionClicked()
+      },
+      onDismiss = { showSnoozeSkipDialog = false }
     )
+  }
 
-    Spacer(modifier = Modifier.width(2.dp))
-
-    Box(
-      modifier = Modifier
-        .minimumInteractiveComponentSize()
-        .clickable(onClick = onDecrement)
-        .padding(4.dp),
-      contentAlignment = Alignment.Center
-    ) {
-      Icon(
-        imageVector = Icons.Default.Remove,
-        contentDescription = "Decrease repetition",
-        tint = Color.White,
-        modifier = Modifier.size(14.dp)
-      )
-    }
-
-    Text(
-      text = "$currentCount/$goal",
-      color = if (isGoalReached) Color(0xFFC8E6C9) else Color(0xFFFFE0B2),
-      fontSize = 11.sp,
-      fontWeight = FontWeight.Bold,
-      maxLines = 1
+  if (showExercisesDialog && primaryAyah != null) {
+    RecallExercisesDialog(
+      currentAyah = primaryAyah,
+      nextVerseHint = nextVerseHint,
+      similarVerses = similarVerses,
+      onDismiss = { showExercisesDialog = false }
     )
-
-    Box(
-      modifier = Modifier
-        .minimumInteractiveComponentSize()
-        .clickable(onClick = onIncrement)
-        .padding(4.dp),
-      contentAlignment = Alignment.Center
-    ) {
-      Icon(
-        imageVector = Icons.Default.Add,
-        contentDescription = "Increase repetition",
-        tint = Color.White,
-        modifier = Modifier.size(14.dp)
-      )
-    }
   }
-}
-
-private fun reciterDisplayName(code: String): String = when {
-  code.startsWith("Husary_Muallim") -> "Al-Hussary (Mu'allim)"
-  code.startsWith("Husary") -> "Al-Hussary"
-  code.startsWith("Alafasy") -> "Al-Afasy"
-  code.startsWith("Abdul_Basit") -> "Abdul Basit"
-  code.startsWith("Minshawy") -> "El-Minshawi"
-  else -> "Al-Hussary"
-}
-
-@Composable
-private fun AudioPlayerSection(
-  ayahs: List<AyahEntity>,
-  audioState: AudioPlayerState,
-  reciterCode: String,
-  onToggleAudio: () -> Unit,
-  onSelectStartVerse: (Int) -> Unit,
-  onToggleRepeatSingleVerse: () -> Unit,
-  onReplayAudio: () -> Unit,
-  onSeekAudio: (Long) -> Unit,
-  onCycleSpeed: () -> Unit
-) {
-  Card(
-    modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(16.dp),
-    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F261E)),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "Recitation (${reciterDisplayName(reciterCode)})",
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-          val selectedAyahLabel = ayahs.getOrNull(audioState.selectedStartIndex)
-            ?.let { "Ayah ${it.ayahNumberInSurah}" } ?: ""
-          val modeLabel = if (audioState.repeatSingleVerse) "Repeat 1" else "Play to end"
-          Text(
-            text = if (audioState.isPlaying) {
-              "Playing Ayah ${audioState.activeAyah} • $modeLabel"
-            } else if (selectedAyahLabel.isNotEmpty() && ayahs.size > 1) {
-              "Start: $selectedAyahLabel • $modeLabel"
-            } else {
-              modeLabel
-            },
-            color = Color.White.copy(alpha = 0.65f),
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          // Playback Speed Chip
-          Surface(
-            onClick = onCycleSpeed,
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .testTag("audio_speed_chip"),
-            shape = RoundedCornerShape(10.dp),
-            color = Color(0xFF1E4637),
-            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f))
-          ) {
-            val speedLabel = when (audioState.playbackSpeed) {
-              1.0f -> "1x"
-              1.25f -> "1.25x"
-              1.5f -> "1.5x"
-              2.0f -> "2x"
-              3.0f -> "3x"
-              else -> "${audioState.playbackSpeed}x"
-            }
-            Text(
-              text = speedLabel,
-              color = GoldLight,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-            )
-          }
-
-          IconButton(
-            onClick = onReplayAudio,
-            modifier = Modifier.testTag("audio_replay_button")
-          ) {
-            Icon(
-              imageVector = Icons.Default.Refresh,
-              contentDescription = "Replay Audio",
-              tint = GoldLight,
-              modifier = Modifier.size(18.dp)
-            )
-          }
-
-          IconButton(
-            onClick = onToggleAudio,
-            modifier = Modifier.testTag("audio_play_pause_button")
-          ) {
-            Box(
-              modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(GoldPrimary),
-              contentAlignment = Alignment.Center
-            ) {
-              if (audioState.isLoading) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(18.dp),
-                  color = Color(0xFF281800),
-                  strokeWidth = 2.dp
-                )
-              } else {
-                Icon(
-                  imageVector = if (audioState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                  contentDescription = if (audioState.isPlaying) "Pause" else "Play",
-                  tint = Color(0xFF281800),
-                  modifier = Modifier.size(20.dp)
-                )
-              }
-            }
-          }
-        }
-      }
-
-      // Verse start selector + Repeat-1 vs Continue-to-end toggle
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        if (ayahs.size > 1) {
-          Row(
-            modifier = Modifier
-              .weight(1f)
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Text(
-              text = "From:",
-              color = Color.White.copy(alpha = 0.65f),
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1
-            )
-            val sameSurah = ayahs.all { it.surahNumber == ayahs.first().surahNumber }
-            ayahs.forEachIndexed { idx, item ->
-              val isSelected = idx == audioState.selectedStartIndex.coerceIn(0, ayahs.lastIndex)
-              val label = if (sameSurah) "v${item.ayahNumberInSurah}" else "${item.surahNumber}:${item.ayahNumberInSurah}"
-              Surface(
-                onClick = { onSelectStartVerse(idx) },
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .testTag("audio_verse_chip_$idx"),
-                shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) GoldPrimary else Color(0xFF17352B),
-                border = BorderStroke(
-                  1.dp,
-                  if (isSelected) GoldLight else Color.White.copy(alpha = 0.16f)
-                )
-              ) {
-                Text(
-                  text = label,
-                  color = if (isSelected) Color(0xFF281800) else Color(0xFFD4E6DF),
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  softWrap = false,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-              }
-            }
-          }
-          Spacer(modifier = Modifier.width(8.dp))
-        }
-
-        // Mode toggle: Repeat selected verse vs Continue until end
-        Surface(
-          onClick = onToggleRepeatSingleVerse,
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag("audio_repeat_mode_button"),
-          shape = RoundedCornerShape(10.dp),
-          color = if (audioState.repeatSingleVerse) RepeatAmber.copy(alpha = 0.28f) else Color(0xFF17352B),
-          border = BorderStroke(
-            1.dp,
-            if (audioState.repeatSingleVerse) Color(0xFFFFB74D) else EmeraldPrimary
-          )
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Icon(
-              imageVector = if (audioState.repeatSingleVerse) Icons.Default.RepeatOne else Icons.AutoMirrored.Filled.PlaylistPlay,
-              contentDescription = if (audioState.repeatSingleVerse) "Repeat this verse" else "Continue until end",
-              tint = if (audioState.repeatSingleVerse) Color(0xFFFFB74D) else Color(0xFFA7E3C9),
-              modifier = Modifier.size(15.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-              text = if (audioState.repeatSingleVerse) "Repeat 1" else "To End",
-              color = if (audioState.repeatSingleVerse) Color(0xFFFFE0B2) else Color(0xFFD4F3E7),
-              fontSize = 11.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              softWrap = false
-            )
-          }
-        }
-      }
-
-      if (audioState.durationMs > 0) {
-        Column {
-          Slider(
-            value = audioState.currentPositionMs.toFloat().coerceIn(0f, audioState.durationMs.toFloat()),
-            onValueChange = { onSeekAudio(it.toLong()) },
-            valueRange = 0f..audioState.durationMs.toFloat(),
-            colors = SliderDefaults.colors(
-              thumbColor = GoldLight,
-              activeTrackColor = GoldPrimary,
-              inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-            ),
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(26.dp)
-              .testTag("audio_seek_slider")
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-          ) {
-            Text(
-              text = formatTime(audioState.currentPositionMs),
-              color = Color.White.copy(alpha = 0.6f),
-              fontSize = 10.sp
-            )
-            Text(
-              text = formatTime(audioState.durationMs),
-              color = Color.White.copy(alpha = 0.6f),
-              fontSize = 10.sp
-            )
-          }
-        }
-      }
-
-      AnimatedVisibility(visible = audioState.errorMessage != null) {
-        Text(
-          text = audioState.errorMessage ?: "",
-          color = Color(0xFFFF8A80),
-          fontSize = 10.sp
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun BottomActionButtons(
-  onDoneClicked: () -> Unit,
-  onRepeatClicked: () -> Unit
-) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(10.dp)
-  ) {
-    Button(
-      onClick = onRepeatClicked,
-      modifier = Modifier
-        .weight(1f)
-        .height(48.dp)
-        .testTag("repeat_ayah_button"),
-      shape = RoundedCornerShape(14.dp),
-      colors = ButtonDefaults.buttonColors(
-        containerColor = Color(0xFF332008),
-        contentColor = Color(0xFFFFB74D)
-      ),
-      border = BorderStroke(1.5.dp, Color(0xFFE65100))
-    ) {
-      Icon(
-        imageVector = Icons.Default.Repeat,
-        contentDescription = null,
-        modifier = Modifier.size(16.dp)
-      )
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(
-        text = "Repeat",
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        maxLines = 1
-      )
-    }
-
-    Button(
-      onClick = onDoneClicked,
-      modifier = Modifier
-        .weight(1f)
-        .height(48.dp)
-        .testTag("done_ayah_button"),
-      shape = RoundedCornerShape(14.dp),
-      colors = ButtonDefaults.buttonColors(
-        containerColor = EmeraldPrimary,
-        contentColor = Color.White
-      )
-    ) {
-      Icon(
-        imageVector = Icons.Default.CheckCircle,
-        contentDescription = null,
-        modifier = Modifier.size(16.dp)
-      )
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(
-        text = "Done",
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        maxLines = 1
-      )
-    }
-  }
-}
-
-private fun formatTime(millis: Long): String {
-  val totalSec = millis / 1000
-  val min = totalSec / 60
-  val sec = totalSec % 60
-  return String.format("%02d:%02d", min, sec)
 }

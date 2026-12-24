@@ -45,6 +45,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
 import com.example.data.preferences.AppThemeMode
 import com.example.service.UnlockMonitorService
 import com.example.ui.screens.HomeScreen
@@ -54,11 +56,11 @@ import com.example.ui.screens.SurahListScreen
 import com.example.ui.theme.QuranMemorizerTheme
 import com.example.viewmodel.QuranViewModel
 
-sealed class AppTab(val index: Int, val title: String, val icon: ImageVector) {
-  object Home : AppTab(0, "Memorize", Icons.AutoMirrored.Filled.MenuBook)
-  object Surahs : AppTab(1, "Quran", Icons.AutoMirrored.Filled.LibraryBooks)
-  object Progress : AppTab(2, "Progress", Icons.Default.Insights)
-  object Settings : AppTab(3, "Settings", Icons.Default.Settings)
+sealed class AppTab(val index: Int, val tag: String, @StringRes val titleRes: Int, val icon: ImageVector) {
+  object Home : AppTab(0, "memorize", R.string.nav_memorize, Icons.AutoMirrored.Filled.MenuBook)
+  object Surahs : AppTab(1, "quran", R.string.nav_quran, Icons.AutoMirrored.Filled.LibraryBooks)
+  object Progress : AppTab(2, "progress", R.string.nav_progress, Icons.Default.Insights)
+  object Settings : AppTab(3, "settings", R.string.nav_settings, Icons.Default.Settings)
 }
 
 class MainActivity : ComponentActivity() {
@@ -149,12 +151,13 @@ fun QuranAppContent(viewModel: QuranViewModel) {
         ) {
           val tabs = listOf(AppTab.Home, AppTab.Surahs, AppTab.Progress, AppTab.Settings)
           tabs.forEach { tab ->
+            val labelText = stringResource(tab.titleRes)
             NavigationBarItem(
               selected = currentTab == tab.index,
               onClick = { currentTab = tab.index },
-              icon = { Icon(tab.icon, contentDescription = tab.title) },
-              label = { Text(tab.title, fontSize = 11.sp, maxLines = 1) },
-              modifier = Modifier.testTag("nav_tab_${tab.title.lowercase()}"),
+              icon = { Icon(tab.icon, contentDescription = labelText) },
+              label = { Text(labelText, fontSize = 11.sp, maxLines = 1) },
+              modifier = Modifier.testTag("nav_tab_${tab.tag}"),
               colors = NavigationBarItemDefaults.colors(
                 selectedIconColor = MaterialTheme.colorScheme.primary,
                 selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -173,25 +176,23 @@ fun QuranAppContent(viewModel: QuranViewModel) {
             uiState = uiState,
             onLaunchTestUnlock = launchUnlockScreen,
             onSelectSurahAndAyah = { surah, ayah -> viewModel.selectSurahAndAyah(surah, ayah) },
-            onUnlockEnabledChanged = { viewModel.setUnlockEnabled(it) },
-            onCooldownChanged = { viewModel.setCooldownMinutes(it) },
-            onRepeatGoalChanged = { viewModel.setRepeatCountGoal(it) },
-            onFontSizeChanged = { viewModel.setArabicFontSize(it) },
-            onReciterChanged = { viewModel.setSelectedReciter(it) },
-            onAudioSpeedChanged = { viewModel.setAudioSpeed(it) },
-            onAutoPlayChanged = { viewModel.setAutoPlay(it) },
-            onVersesCountChanged = { viewModel.setVersesCount(it) },
-            onVerseJumpStepChanged = { viewModel.setVerseJumpStep(it) },
-            onNavigateToSurahs = { currentTab = 1 }
+            onNavigateToSurahs = { currentTab = 1 },
+            onOpenProgress = { currentTab = 2 },
+            onClearSnooze = { viewModel.snoozeUnlock(0) },
+            onOpenSettings = { currentTab = 3 }
           )
 
           1 -> SurahListScreen(
             selectedSurahNumber = uiState.selectedSurahNumber,
             surahAyahs = uiState.selectedSurahAyahs,
             currentAyahId = uiState.settings.currentAyahId,
+            bookmarkedAyahIds = uiState.bookmarkedAyahIds,
             isDownloading = uiState.isSurahDownloading,
+            highlightLinkingWords = uiState.highlightLinkingWords,
+            linkingWordsColorHex = uiState.linkingWordsColorHex,
             onSelectSurah = { viewModel.loadSelectedSurah(it) },
             onSelectAyahToMemorize = { viewModel.selectAyahToMemorize(it) },
+            onToggleBookmark = { viewModel.toggleBookmark(it) },
             onToggleAudioForAyah = { viewModel.toggleAudioPlayback(it) },
             onDownloadSurah = { viewModel.downloadSurah(it) },
             playingAyahNumber = if (uiState.audioState.isPlaying) uiState.audioState.activeAyah else null
@@ -201,23 +202,47 @@ fun QuranAppContent(viewModel: QuranViewModel) {
             completedCount = uiState.completedCount,
             totalRepetitions = uiState.totalRepetitions,
             allAyahs = allAyahs,
+            dueReviewAyahIds = uiState.dueReviewAyahIds,
+            bookmarkedAyahIds = uiState.bookmarkedAyahIds,
+            recentDailyHistory = uiState.recentDailyHistory,
             onReviewAyah = { ayahId ->
               viewModel.selectAyahToMemorize(ayahId)
               currentTab = 0
             },
+            onRateAyah = { ayahId, quality -> viewModel.reviewAyahWithQuality(ayahId, quality) },
+            onToggleBookmark = { viewModel.toggleBookmark(it) },
             onResetProgress = { viewModel.resetAllProgress() }
           )
 
           3 -> SettingsScreen(
             settings = uiState.settings,
             themeMode = uiState.themeMode,
+            selectedAudioSpeed = uiState.audioState.playbackSpeed,
+            highlightLinkingWords = uiState.highlightLinkingWords,
+            linkingWordsColorHex = uiState.linkingWordsColorHex,
             cacheSizeFormatted = uiState.cacheSizeFormatted,
             cachedCount = uiState.cachedAyahsCount,
+            downloadedSurahsCount = uiState.downloadedSurahsCount,
+            offlineDownload = uiState.offlineDownload,
             onThemeModeChanged = { viewModel.setThemeMode(it) },
             onUnlockEnabledChanged = { viewModel.setUnlockEnabled(it) },
             onCooldownChanged = { viewModel.setCooldownMinutes(it) },
+            onQuietHoursEnabledChanged = { viewModel.setQuietHoursEnabled(it) },
+            onQuietHoursWindowChanged = { start, end -> viewModel.setQuietHoursWindow(start, end) },
+            onSnoozeClicked = { viewModel.snoozeUnlock(it) },
+            onSkipNextClicked = { viewModel.skipNextUnlockSession() },
+            onDailyTargetsChanged = { newT, revT -> viewModel.setDailyTargets(newT, revT) },
+            onWordHidePercentChanged = { viewModel.setWordHidePercent(it) },
             onReciterChanged = { viewModel.setSelectedReciter(it) },
+            onAudioSpeedChanged = { viewModel.setAudioSpeed(it) },
+            onRecitationPauseChanged = { viewModel.setRecitationPauseSeconds(it) },
+            onBlockRepeatChanged = { viewModel.setBlockRepeatCount(it) },
+            onCacheLimitChanged = { viewModel.setCacheLimitMb(it) },
+            onStartDownloadFullQuran = { viewModel.startDownloadFullQuran() },
+            onCancelDownloadFullQuran = { viewModel.cancelDownloadFullQuran() },
             onFontSizeChanged = { viewModel.setArabicFontSize(it) },
+            onHighlightLinkingWordsChanged = { viewModel.setHighlightLinkingWords(it) },
+            onLinkingWordsColorHexChanged = { viewModel.setLinkingWordsColorHex(it) },
             onShowTranslationChanged = { viewModel.setShowTranslation(it) },
             onShowTransliterationChanged = { viewModel.setShowTransliteration(it) },
             onAutoPlayChanged = { viewModel.setAutoPlay(it) },

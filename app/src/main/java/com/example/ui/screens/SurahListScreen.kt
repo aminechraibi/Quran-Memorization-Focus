@@ -65,6 +65,13 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.AyahEntity
 import com.example.data.model.QuranSurahDirectory
 import com.example.data.model.SurahInfo
+import androidx.compose.ui.graphics.luminance
+import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.appendArabicTokenWithHighlighting
+import com.example.ui.text.resolveLinkingColor
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import com.example.ui.components.AyahNumberCircle
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.GoldPrimary
@@ -75,9 +82,13 @@ fun SurahListScreen(
   selectedSurahNumber: Int,
   surahAyahs: List<AyahEntity>,
   currentAyahId: Int,
+  bookmarkedAyahIds: Set<Int> = emptySet(),
   isDownloading: Boolean,
+  highlightLinkingWords: Boolean = false,
+  linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
   onSelectSurah: (Int) -> Unit,
   onSelectAyahToMemorize: (Int) -> Unit,
+  onToggleBookmark: (Int) -> Unit = {},
   onToggleAudioForAyah: (AyahEntity) -> Unit,
   onDownloadSurah: (Int) -> Unit,
   playingAyahNumber: Int?
@@ -104,9 +115,13 @@ fun SurahListScreen(
       surah = surahInfo,
       ayahs = surahAyahs,
       currentAyahId = currentAyahId,
+      bookmarkedAyahIds = bookmarkedAyahIds,
       isDownloading = isDownloading,
+      highlightLinkingWords = highlightLinkingWords,
+      linkingWordsColorHex = linkingWordsColorHex,
       onBack = { viewModeSurahNumber = null },
       onSelectAyahToMemorize = onSelectAyahToMemorize,
+      onToggleBookmark = onToggleBookmark,
       onToggleAudioForAyah = onToggleAudioForAyah,
       onDownloadSurah = { onDownloadSurah(viewModeSurahNumber!!) },
       playingAyahNumber = playingAyahNumber
@@ -249,9 +264,13 @@ private fun SurahDetailView(
   surah: SurahInfo?,
   ayahs: List<AyahEntity>,
   currentAyahId: Int,
+  bookmarkedAyahIds: Set<Int>,
   isDownloading: Boolean,
+  highlightLinkingWords: Boolean,
+  linkingWordsColorHex: String,
   onBack: () -> Unit,
   onSelectAyahToMemorize: (Int) -> Unit,
+  onToggleBookmark: (Int) -> Unit,
   onToggleAudioForAyah: (AyahEntity) -> Unit,
   onDownloadSurah: () -> Unit,
   playingAyahNumber: Int?
@@ -399,11 +418,21 @@ private fun SurahDetailView(
                   }
                 }
 
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  val isBookmarked = ayah.id in bookmarkedAyahIds
                   IconButton(
-                    onClick = { onToggleAudioForAyah(ayah) },
-                    modifier = Modifier.size(34.dp)
+                    onClick = { onToggleBookmark(ayah.id) },
+                    modifier = Modifier.testTag("surah_bookmark_${ayah.id}")
                   ) {
+                    Icon(
+                      imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                      contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark difficult verse",
+                      tint = if (isBookmarked) GoldPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.size(20.dp)
+                    )
+                  }
+
+                  IconButton(onClick = { onToggleAudioForAyah(ayah) }) {
                     Icon(
                       imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                       contentDescription = "Play Ayah Audio",
@@ -442,11 +471,25 @@ private fun SurahDetailView(
 
               val cleanText = ayah.textArabic.replace("۝", "").trim()
               val inlineId = "inline_surah_num_${ayah.id}"
+              val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+              val linkingColor = remember(linkingWordsColorHex, isDarkSurface) {
+                resolveLinkingColor(linkingWordsColorHex, onDarkSurface = isDarkSurface)
+              }
 
-              val annotatedString = buildAnnotatedString {
-                append(cleanText)
-                append(" ")
-                appendInlineContent(inlineId, "[${ayah.ayahNumberInSurah}]")
+              val annotatedString = remember(cleanText, highlightLinkingWords, linkingColor, inlineId, ayah.ayahNumberInSurah) {
+                buildAnnotatedString {
+                  val tokens = cleanText.split(Regex("\\s+")).filter { it.isNotBlank() }
+                  tokens.forEachIndexed { idx, token ->
+                    appendArabicTokenWithHighlighting(
+                      rawToken = token,
+                      highlightLinkingWords = highlightLinkingWords,
+                      linkingColor = linkingColor
+                    )
+                    if (idx < tokens.lastIndex) append(" ")
+                  }
+                  append(" ")
+                  appendInlineContent(inlineId, "[${ayah.ayahNumberInSurah}]")
+                }
               }
 
               val inlineContentMap = mapOf(

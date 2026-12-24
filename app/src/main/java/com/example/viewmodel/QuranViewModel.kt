@@ -6,29 +6,38 @@ import androidx.lifecycle.viewModelScope
 import com.example.QuranApplication
 import com.example.audio.AudioPlayerState
 import com.example.audio.QuranAudioPlayer
+import com.example.data.backup.BackupImportResult
+import com.example.data.backup.BackupManager
 import com.example.data.local.AyahEntity
+import com.example.data.local.AyahProgressEntity
+import com.example.data.local.DailyHistoryEntity
 import com.example.data.local.QuranSeedData
 import com.example.data.local.UserSettingsEntity
 import com.example.data.model.QuranSurahDirectory
+import com.example.data.preferences.AppThemeMode
+import com.example.data.preferences.ThemePreferences
+import com.example.data.repository.OfflineDownloadProgress
 import com.example.data.repository.QuranRepository
+import com.example.diagnostics.AppLogger
+import com.example.memorization.ReviewQuality
+import com.example.memorization.SimilarVerseFinder
 import com.example.service.UnlockMonitorService
+import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.sanitizeLinkingColorHex
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-import com.example.data.backup.BackupImportResult
-import com.example.data.backup.BackupManager
-import com.example.data.preferences.AppThemeMode
-import com.example.data.preferences.ThemePreferences
-import com.example.diagnostics.AppLogger
-
 data class QuranUiState(
   val currentAyah: AyahEntity? = null,
   val currentAyahs: List<AyahEntity> = emptyList(),
   val settings: UserSettingsEntity = UserSettingsEntity(),
   val themeMode: AppThemeMode = AppThemeMode.LIGHT,
+  val highlightLinkingWords: Boolean = false,
+  val linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
   val completedCount: Int = 0,
   val totalRepetitions: Int = 0,
   val selectedSurahAyahs: List<AyahEntity> = emptyList(),
@@ -36,6 +45,14 @@ data class QuranUiState(
   val audioState: AudioPlayerState = AudioPlayerState(),
   val cacheSizeFormatted: String = "0.00 MB",
   val cachedAyahsCount: Int = 0,
+  val downloadedSurahsCount: Int = 0,
+  val offlineDownload: OfflineDownloadProgress = OfflineDownloadProgress(),
+  val progressByAyahId: Map<Int, AyahProgressEntity> = emptyMap(),
+  val bookmarkedAyahIds: Set<Int> = emptySet(),
+  val dueReviewAyahIds: List<Int> = emptyList(),
+  val recentDailyHistory: List<DailyHistoryEntity> = emptyList(),
+  val similarVerses: List<SimilarVerseFinder.SimilarVerseMatch> = emptyList(),
+  val nextVerseHint: AyahEntity? = null,
   val isSurahDownloading: Boolean = false,
   val userMessage: String? = null
 )
@@ -47,6 +64,12 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
   private val audioPlayer: QuranAudioPlayer = app.audioPlayer
   private val audioCacheManager = app.audioCacheManager
   private val themePreferences: ThemePreferences = app.themePreferences
+
+  private var selectedSurahJob: Job? = null
+  private var fullDownloadJob: Job? = null
+
+  @Volatile
+  private var cancelFullDownloadRequested: Boolean = false
 
   private val _uiState = MutableStateFlow(
     QuranUiState(
@@ -63,6 +86,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       repository.settingsFlow.collect { settings ->
         val safeSettings = settings ?: UserSettingsEntity()
+        audioPlayer.setPauseBetweenVersesSeconds(safeSettings.recitationPauseSeconds)
+        audioPlayer.setBlockRepeatCount(safeSettings.blockRepeatCount)
+        audioCacheManager.setCacheLimitMb(safeSettings.cacheLimitMb)
+
         val count = safeSettings.versesCount.coerceIn(1, 10)
         val ayahsList = repository.getAyahsBlock(safeSettings.currentAyahId, count)
         val currAyah = ayahsList.firstOrNull()
@@ -76,6 +103,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             currentAyahs = ayahsList
           )
         }
+        refreshExerciseContext(currAyah, ayahsList)
       }
     }
 
@@ -88,6 +116,31 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       repository.totalRepetitionsCount.collect { repetitions ->
         _uiState.update { it.copy(totalRepetitions = repetitions) }
+      }
+    }
+
+    viewModelScope.launch {
+      repository.allProgressFlow.collect { progressList ->
+        val map = progressList.associateBy { it.ayahId }
+        val bookmarks = progressList.filter { it.isBookmarked }.map { it.ayahId }.toSet()
+        _uiState.update {
+          it.copy(
+            progressByAyahId = map,
+            bookmarkedAyahIds = bookmarks
+          )
+        }
+      }
+    }
+
+    viewModelScope.launch {
+      repository.getDueRevisionQueueFlow().collect { dueList ->
+        _uiState.update { it.copy(dueReviewAyahIds = dueList.map { p -> p.ayahId }) }
+      }
+    }
+
+    viewModelScope.launch {
+      repository.recentDailyHistoryFlow.collect { history ->
+        _uiState.update { it.copy(recentDailyHistory = history) }
       }
     }
 
@@ -109,34 +162,80 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       }
     }
 
+    viewModelScope.launch {
+      themePreferences.highlightLinkingWordsFlow.collect { enabled ->
+        _uiState.update { it.copy(highlightLinkingWords = enabled) }
+      }
+    }
+
+    viewModelScope.launch {
+      themePreferences.linkingWordsColorHexFlow.collect { hex ->
+        _uiState.update { it.copy(linkingWordsColorHex = sanitizeLinkingColorHex(hex)) }
+      }
+    }
+
     loadSelectedSurah(1)
     refreshCacheInfo()
   }
 
+  private fun refreshExerciseContext(currAyah: AyahEntity, currentBlock: List<AyahEntity>) {
+    viewModelScope.launch {
+      val lastId = currentBlock.lastOrNull()?.id ?: currAyah.id
+      val nextVerse = if (lastId < 6236) repository.getAyahByIdSync(lastId + 1) else null
+      val localPool = repository.getAllAyahsSync()
+      val matches = SimilarVerseFinder.findSimilar(currAyah, localPool, maxResults = 4)
+      _uiState.update {
+        it.copy(
+          nextVerseHint = nextVerse,
+          similarVerses = matches
+        )
+      }
+    }
+  }
+
   fun loadSelectedSurah(surahNumber: Int) {
     _uiState.update { it.copy(selectedSurahNumber = surahNumber) }
-    viewModelScope.launch {
+    selectedSurahJob?.cancel()
+    selectedSurahJob = viewModelScope.launch {
       repository.getAyahsBySurah(surahNumber).collect { ayahs ->
         _uiState.update { it.copy(selectedSurahAyahs = ayahs) }
       }
     }
   }
 
-  fun onDoneClicked(onDismiss: () -> Unit) {
+  fun onDoneClicked(onDismiss: () -> Unit, quality: ReviewQuality = ReviewQuality.GOOD) {
     viewModelScope.launch {
       val state = uiState.value
       val currentId = state.settings.currentAyahId
-      val nextId = repository.markDoneAndAdvance(currentId)
+      val nextId = repository.markDoneAndAdvance(currentId, quality)
       val count = state.settings.versesCount.coerceIn(1, 10)
       val nextAyahs = repository.getAyahsBlock(nextId, count)
+      val first = nextAyahs.firstOrNull()
       _uiState.update {
         it.copy(
-          currentAyah = nextAyahs.firstOrNull(),
+          currentAyah = first,
           currentAyahs = nextAyahs
         )
       }
+      if (first != null) refreshExerciseContext(first, nextAyahs)
       audioPlayer.pause()
       onDismiss()
+    }
+  }
+
+  fun reviewAyahWithQuality(ayahId: Int, quality: ReviewQuality) {
+    viewModelScope.launch {
+      repository.reviewAyahWithQuality(ayahId, quality)
+      _uiState.update { it.copy(userMessage = "Scheduled next review (${quality.label})") }
+    }
+  }
+
+  fun toggleBookmark(ayahId: Int) {
+    viewModelScope.launch {
+      val nowBookmarked = repository.toggleBookmark(ayahId)
+      _uiState.update {
+        it.copy(userMessage = if (nowBookmarked) "Bookmarked as difficult verse" else "Bookmark removed")
+      }
     }
   }
 
@@ -160,6 +259,22 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun snoozeUnlock(minutes: Int) {
+    viewModelScope.launch {
+      repository.snoozeForMinutes(minutes)
+      _uiState.update {
+        it.copy(userMessage = if (minutes > 0) "Unlock reminders snoozed for $minutes min" else "Snooze cleared")
+      }
+    }
+  }
+
+  fun skipNextUnlockSession() {
+    viewModelScope.launch {
+      repository.setSkipNextUnlock(true)
+      _uiState.update { it.copy(userMessage = "Next unlock session will be skipped") }
+    }
+  }
+
   fun nextAyah() {
     viewModelScope.launch {
       val state = uiState.value
@@ -168,12 +283,14 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       repository.setCurrentAyah(nextId)
       val count = state.settings.versesCount.coerceIn(1, 10)
       val ayahs = repository.getAyahsBlock(nextId, count)
+      val first = ayahs.firstOrNull()
       _uiState.update {
         it.copy(
-          currentAyah = ayahs.firstOrNull(),
+          currentAyah = first,
           currentAyahs = ayahs
         )
       }
+      if (first != null) refreshExerciseContext(first, ayahs)
       audioPlayer.pause()
     }
   }
@@ -186,12 +303,14 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       repository.setCurrentAyah(prevId)
       val count = state.settings.versesCount.coerceIn(1, 10)
       val ayahs = repository.getAyahsBlock(prevId, count)
+      val first = ayahs.firstOrNull()
       _uiState.update {
         it.copy(
-          currentAyah = ayahs.firstOrNull(),
+          currentAyah = first,
           currentAyahs = ayahs
         )
       }
+      if (first != null) refreshExerciseContext(first, ayahs)
       audioPlayer.pause()
     }
   }
@@ -209,6 +328,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
           userMessage = "Active Ayah set to Ayah $ayahId"
         )
       }
+      if (ayah != null) refreshExerciseContext(ayah, ayahs)
     }
   }
 
@@ -228,9 +348,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
           userMessage = "Selected Surah ${surahInfo.nameEnglish} (${surahInfo.nameArabic}) : Ayah $clampedAyah"
         )
       }
-      if (ayah?.textArabic == "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" && clampedAyah > 1) {
-        downloadSurah(surahNumber)
-      }
+      if (ayah != null) refreshExerciseContext(ayah, ayahs)
     }
   }
 
@@ -275,40 +393,36 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun pauseAudio() {
-    audioPlayer.pause()
-  }
-
-  fun replayAudio() {
-    audioPlayer.replay()
-  }
-
-  fun seekAudio(positionMs: Long) {
-    audioPlayer.seekTo(positionMs)
-  }
-
-  fun cycleAudioSpeed() {
-    audioPlayer.cyclePlaybackSpeed()
-  }
-
-  fun setAudioSpeed(speed: Float) {
-    audioPlayer.setPlaybackSpeed(speed)
-  }
+  fun pauseAudio() = audioPlayer.pause()
+  fun replayAudio() = audioPlayer.replay()
+  fun seekAudio(positionMs: Long) = audioPlayer.seekTo(positionMs)
+  fun cycleAudioSpeed() = audioPlayer.cyclePlaybackSpeed()
+  fun setAudioSpeed(speed: Float) = audioPlayer.setPlaybackSpeed(speed)
 
   fun setThemeMode(mode: AppThemeMode) {
-    viewModelScope.launch {
-      themePreferences.setThemeMode(mode)
-    }
+    viewModelScope.launch { themePreferences.setThemeMode(mode) }
+  }
+
+  fun setHighlightLinkingWords(enabled: Boolean) {
+    viewModelScope.launch { themePreferences.setHighlightLinkingWords(enabled) }
+  }
+
+  fun setLinkingWordsColorHex(hex: String) {
+    viewModelScope.launch { themePreferences.setLinkingWordsColorHex(sanitizeLinkingColorHex(hex)) }
   }
 
   suspend fun exportBackupJson(): String {
     val state = uiState.value
     val allAyahs = repository.getAllAyahsSync()
+    val allProgress = repository.getAllProgressSync()
     return BackupManager.exportToJson(
       settings = state.settings,
       themeMode = state.themeMode,
       repeatSingleVerseAudio = state.audioState.repeatSingleVerse,
-      allAyahs = allAyahs
+      allAyahs = allAyahs,
+      highlightLinkingWords = state.highlightLinkingWords,
+      linkingWordsColorHex = state.linkingWordsColorHex,
+      progressEntities = allProgress
     )
   }
 
@@ -320,7 +434,11 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
           repository.restoreBackup(backup)
           themePreferences.setThemeMode(backup.themeMode)
           themePreferences.setRepeatSingleVerseAudio(backup.repeatSingleVerseAudio)
+          themePreferences.setHighlightLinkingWords(backup.highlightLinkingWords)
+          themePreferences.setLinkingWordsColorHex(backup.linkingWordsColorHex)
           audioPlayer.setRepeatSingleVerse(backup.repeatSingleVerseAudio)
+          audioPlayer.setPauseBetweenVersesSeconds(backup.settings.recitationPauseSeconds)
+          audioPlayer.setBlockRepeatCount(backup.settings.blockRepeatCount)
           val count = backup.settings.versesCount.coerceIn(1, 10)
           val ayahs = repository.getAyahsBlock(backup.settings.currentAyahId, count)
           _uiState.update {
@@ -328,15 +446,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
               currentAyah = ayahs.firstOrNull(),
               currentAyahs = ayahs,
               themeMode = backup.themeMode,
+              highlightLinkingWords = backup.highlightLinkingWords,
+              linkingWordsColorHex = backup.linkingWordsColorHex,
               userMessage = "Backup restored (${backup.progress.size} progress entries)"
             )
           }
+          refreshCacheInfo()
         }
         is BackupImportResult.Error -> {
           AppLogger.warn("BackupImport", "Invalid backup rejected: ${result.message}")
-          _uiState.update {
-            it.copy(userMessage = "Import failed: ${result.message}")
-          }
+          _uiState.update { it.copy(userMessage = "Import failed: ${result.message}") }
         }
       }
     }
@@ -357,6 +476,8 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
           currentAyah = firstAyahs.firstOrNull(),
           currentAyahs = firstAyahs,
           themeMode = AppThemeMode.LIGHT,
+          highlightLinkingWords = false,
+          linkingWordsColorHex = DEFAULT_LINKING_WORDS_COLOR_HEX,
           userMessage = "All local user data and cache cleared"
         )
       }
@@ -369,45 +490,48 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
   fun updateCurrentAyahRepetition(count: Int) {
     viewModelScope.launch {
+      val safeCount = count.coerceAtLeast(0)
       val state = uiState.value
       val currentId = state.settings.currentAyahId
-      repository.setAyahRepetitionCount(currentId, count)
+      repository.setAyahRepetitionCount(currentId, safeCount)
       val updatedAyah = repository.getAyahByIdSync(currentId)
-      _uiState.update { it.copy(currentAyah = updatedAyah) }
+      _uiState.update { prev ->
+        val updatedList = if (updatedAyah != null) {
+          prev.currentAyahs.map { if (it.id == currentId) updatedAyah else it }
+        } else {
+          prev.currentAyahs
+        }
+        prev.copy(
+          currentAyah = updatedAyah ?: prev.currentAyah,
+          currentAyahs = updatedList
+        )
+      }
     }
   }
 
   fun incrementCurrentAyahRepetition() {
     viewModelScope.launch {
       val currentAyah = uiState.value.currentAyah ?: return@launch
-      val newCount = currentAyah.repetitionCount + 1
-      updateCurrentAyahRepetition(newCount)
+      updateCurrentAyahRepetition(currentAyah.repetitionCount + 1)
     }
   }
 
   fun decrementCurrentAyahRepetition() {
     viewModelScope.launch {
       val currentAyah = uiState.value.currentAyah ?: return@launch
-      val newCount = (currentAyah.repetitionCount - 1).coerceAtLeast(0)
-      updateCurrentAyahRepetition(newCount)
+      updateCurrentAyahRepetition((currentAyah.repetitionCount - 1).coerceAtLeast(0))
     }
   }
 
   fun setUnlockEnabled(enabled: Boolean) {
     viewModelScope.launch {
       repository.setUnlockDisplayEnabled(enabled)
-      if (enabled) {
-        UnlockMonitorService.startService(app)
-      } else {
-        UnlockMonitorService.stopService(app)
-      }
+      if (enabled) UnlockMonitorService.startService(app) else UnlockMonitorService.stopService(app)
     }
   }
 
   fun setCooldownMinutes(minutes: Int) {
-    viewModelScope.launch {
-      repository.setCooldownMinutes(minutes)
-    }
+    viewModelScope.launch { repository.setCooldownMinutes(minutes) }
   }
 
   fun setSelectedReciter(reciter: String) {
@@ -419,43 +543,35 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun setArabicFontSize(sizeSp: Int) {
-    viewModelScope.launch {
-      repository.setArabicFontSize(sizeSp)
-    }
+    viewModelScope.launch { repository.setArabicFontSize(sizeSp) }
   }
 
   fun setShowTranslation(show: Boolean) {
-    viewModelScope.launch {
-      repository.setShowTranslation(show)
-    }
+    viewModelScope.launch { repository.setShowTranslation(show) }
   }
 
   fun setShowTransliteration(show: Boolean) {
-    viewModelScope.launch {
-      repository.setShowTransliteration(show)
-    }
+    viewModelScope.launch { repository.setShowTransliteration(show) }
   }
 
   fun setAutoPlay(autoPlay: Boolean) {
-    viewModelScope.launch {
-      repository.setAutoPlayAudio(autoPlay)
-    }
+    viewModelScope.launch { repository.setAutoPlayAudio(autoPlay) }
   }
 
   fun setRepeatCountGoal(goal: Int) {
-    viewModelScope.launch {
-      repository.setRepeatCountGoal(goal)
-    }
+    viewModelScope.launch { repository.setRepeatCountGoal(goal) }
   }
 
   fun setVersesCount(count: Int) {
     viewModelScope.launch {
       val clamped = count.coerceIn(1, 10)
+      val clampedJump = uiState.value.settings.verseJumpStep.coerceIn(1, clamped)
       repository.setVersesCount(clamped)
       val currentId = uiState.value.settings.currentAyahId
       val ayahs = repository.getAyahsBlock(currentId, clamped)
       _uiState.update {
         it.copy(
+          settings = it.settings.copy(versesCount = clamped, verseJumpStep = clampedJump),
           currentAyahs = ayahs,
           currentAyah = ayahs.firstOrNull(),
           userMessage = "Displaying $clamped ${if (clamped == 1) "verse" else "verses"} at once"
@@ -475,6 +591,69 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun setCacheLimitMb(limitMb: Int) {
+    viewModelScope.launch {
+      repository.setCacheLimitMb(limitMb)
+      refreshCacheInfo()
+    }
+  }
+
+  fun setRecitationPauseSeconds(seconds: Int) {
+    viewModelScope.launch {
+      val clamped = seconds.coerceIn(0, 10)
+      audioPlayer.setPauseBetweenVersesSeconds(clamped)
+      repository.setRecitationPauseSeconds(clamped)
+    }
+  }
+
+  fun setBlockRepeatCount(count: Int) {
+    viewModelScope.launch {
+      val clamped = count.coerceIn(1, 10)
+      audioPlayer.setBlockRepeatCount(clamped)
+      repository.setBlockRepeatCount(clamped)
+    }
+  }
+
+  fun setWordHidePercent(percent: Int) {
+    viewModelScope.launch { repository.setWordHidePercent(percent.coerceIn(10, 80)) }
+  }
+
+  fun setDailyTargets(newTarget: Int, reviewTarget: Int) {
+    viewModelScope.launch { repository.setDailyTargets(newTarget, reviewTarget) }
+  }
+
+  fun setQuietHoursEnabled(enabled: Boolean) {
+    viewModelScope.launch { repository.setQuietHoursEnabled(enabled) }
+  }
+
+  fun setQuietHoursWindow(startMinutes: Int, endMinutes: Int) {
+    viewModelScope.launch { repository.setQuietHoursWindow(startMinutes, endMinutes) }
+  }
+
+  fun startDownloadFullQuran() {
+    if (fullDownloadJob?.isActive == true) return
+    cancelFullDownloadRequested = false
+    fullDownloadJob = viewModelScope.launch {
+      val result = repository.downloadAllMissingSurahs(
+        isCancelled = { cancelFullDownloadRequested },
+        onProgress = { progress ->
+          _uiState.update { it.copy(offlineDownload = progress) }
+        }
+      )
+      refreshCacheInfo()
+      val msg = when {
+        cancelFullDownloadRequested -> "Offline download paused (${result.completedSurahs}/${result.totalSurahs} Surahs)"
+        result.failedSurahs == 0 -> "Complete Hafs Quran cached offline (${result.completedSurahs}/114 Surahs)"
+        else -> "Downloaded ${result.completedSurahs}/114 Surahs (${result.failedSurahs} failed — retry anytime)"
+      }
+      _uiState.update { it.copy(userMessage = msg) }
+    }
+  }
+
+  fun cancelDownloadFullQuran() {
+    cancelFullDownloadRequested = true
+  }
+
   fun resetAllProgress() {
     viewModelScope.launch {
       repository.resetAllProgress()
@@ -482,6 +661,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       _uiState.update {
         it.copy(
           currentAyah = resetAyah,
+          currentAyahs = listOfNotNull(resetAyah),
           userMessage = "Memorization progress has been reset"
         )
       }
@@ -493,11 +673,15 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun refreshCacheInfo() {
-    _uiState.update {
-      it.copy(
-        cacheSizeFormatted = audioCacheManager.getCacheSizeFormatted(),
-        cachedAyahsCount = audioCacheManager.getCachedFilesCount()
-      )
+    viewModelScope.launch {
+      val downloadedSurahs = repository.getDownloadedSurahsCount()
+      _uiState.update {
+        it.copy(
+          cacheSizeFormatted = audioCacheManager.getCacheSizeFormatted(),
+          cachedAyahsCount = audioCacheManager.getCachedFilesCount(),
+          downloadedSurahsCount = downloadedSurahs
+        )
+      }
     }
   }
 
@@ -527,7 +711,8 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   override fun onCleared() {
+    selectedSurahJob?.cancel()
+    cancelFullDownloadRequested = true
     super.onCleared()
-    audioPlayer.release()
   }
 }

@@ -13,7 +13,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,12 +32,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cached
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -69,11 +74,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,20 +89,45 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.UserSettingsEntity
 import com.example.data.preferences.AppThemeMode
+import com.example.data.repository.OfflineDownloadProgress
 import com.example.diagnostics.AppLogger
+import com.example.ui.components.AudioRepetitionControls
 import com.example.ui.components.CompactStepper
+import com.example.ui.components.DailyPlanAndRecallCard
+import com.example.ui.components.OfflineQuranAndCacheCard
 import com.example.ui.components.OptionChip
+import com.example.ui.components.QuietHoursAndSessionCard
 import com.example.ui.components.SettingsSectionHeader
+import com.example.ui.components.formatSpeedLabel
+import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.LINKING_WORD_COLOR_OPTIONS
+import com.example.ui.text.appendArabicTokenWithHighlighting
+import com.example.ui.text.linkingColorDisplayName
+import com.example.ui.text.resolveLinkingColor
+import com.example.ui.text.sanitizeLinkingColorHex
+import com.example.ui.theme.GoldDark
+import com.example.ui.theme.GoldLight
 import com.example.ui.theme.SuccessGreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -107,13 +140,32 @@ private const val SUPPORT_KOFI_URL = "https://ko-fi.com/P5P21ZQGK2"
 fun SettingsScreen(
   settings: UserSettingsEntity,
   themeMode: AppThemeMode = AppThemeMode.LIGHT,
+  selectedAudioSpeed: Float = 1.0f,
+  highlightLinkingWords: Boolean = false,
+  linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
   cacheSizeFormatted: String,
   cachedCount: Int,
+  downloadedSurahsCount: Int = 0,
+  offlineDownload: OfflineDownloadProgress = OfflineDownloadProgress(),
   onThemeModeChanged: (AppThemeMode) -> Unit = {},
   onUnlockEnabledChanged: (Boolean) -> Unit,
   onCooldownChanged: (Int) -> Unit,
+  onQuietHoursEnabledChanged: (Boolean) -> Unit = {},
+  onQuietHoursWindowChanged: (Int, Int) -> Unit = { _, _ -> },
+  onSnoozeClicked: (Int) -> Unit = {},
+  onSkipNextClicked: () -> Unit = {},
+  onDailyTargetsChanged: (Int, Int) -> Unit = { _, _ -> },
+  onWordHidePercentChanged: (Int) -> Unit = {},
   onReciterChanged: (String) -> Unit,
+  onAudioSpeedChanged: (Float) -> Unit = {},
+  onRecitationPauseChanged: (Int) -> Unit = {},
+  onBlockRepeatChanged: (Int) -> Unit = {},
+  onCacheLimitChanged: (Int) -> Unit = {},
+  onStartDownloadFullQuran: () -> Unit = {},
+  onCancelDownloadFullQuran: () -> Unit = {},
   onFontSizeChanged: (Int) -> Unit,
+  onHighlightLinkingWordsChanged: (Boolean) -> Unit = {},
+  onLinkingWordsColorHexChanged: (String) -> Unit = {},
   onShowTranslationChanged: (Boolean) -> Unit,
   onShowTransliterationChanged: (Boolean) -> Unit,
   onAutoPlayChanged: (Boolean) -> Unit,
@@ -399,6 +451,26 @@ fun SettingsScreen(
       }
     }
 
+    // 1b. Quiet Hours & Session Controls
+    item {
+      QuietHoursAndSessionCard(
+        settings = settings,
+        onQuietHoursEnabledChanged = onQuietHoursEnabledChanged,
+        onQuietHoursWindowChanged = onQuietHoursWindowChanged,
+        onSnoozeClicked = onSnoozeClicked,
+        onSkipNextClicked = onSkipNextClicked
+      )
+    }
+
+    // 1c. Daily Plan & Active Recall Default
+    item {
+      DailyPlanAndRecallCard(
+        settings = settings,
+        onDailyTargetsChanged = onDailyTargetsChanged,
+        onWordHidePercentChanged = onWordHidePercentChanged
+      )
+    }
+
     // 2. Verses Display & Progression Section (Fixed stepper icons & non-wrapping chips!)
     item {
       SettingsSectionHeader(title = "Verses Display & Progression", icon = Icons.Default.Tune)
@@ -408,25 +480,29 @@ fun SettingsScreen(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
+          Text(
+            text = "Verses Shown Together",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Text(
+            text = "Consecutive verses displayed on unlock (1 to 10)",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Spacer(modifier = Modifier.height(8.dp))
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = "Verses Shown Together",
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurface
-              )
-              Text(
-                text = "Consecutive verses displayed on unlock (1 to 10)",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = "${settings.versesCount} ${if (settings.versesCount == 1) "verse" else "verses"} per block",
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Medium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             CompactStepper(
               valueText = "${settings.versesCount}",
               onDecrement = { if (settings.versesCount > 1) onVersesCountChanged(settings.versesCount - 1) },
@@ -438,7 +514,7 @@ fun SettingsScreen(
             )
           }
 
-          Spacer(modifier = Modifier.height(10.dp))
+          Spacer(modifier = Modifier.height(8.dp))
           FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -455,30 +531,41 @@ fun SettingsScreen(
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
 
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Progression Jump Step",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Text(
+            text = if (settings.versesCount > 1) {
+              "Advance by this many verses on Next/Prev or unlock (Max: ${settings.versesCount})"
+            } else {
+              "Advances by 1 verse on each progression"
+            },
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+
+          if (settings.versesCount > 1) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
               Text(
-                text = "Progression Jump Step",
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurface
-              )
-              Text(
-                text = if (settings.versesCount > 1) {
-                  "Advance by this many verses on Next/Prev or unlock (Max: ${settings.versesCount})"
+                text = if (settings.verseJumpStep == 1) {
+                  "Rolling review"
+                } else if (settings.verseJumpStep == settings.versesCount) {
+                  "Next full block"
                 } else {
-                  "Advances by 1 verse on each progression"
+                  "Skip ${settings.verseJumpStep} verses"
                 },
-                fontSize = 12.sp,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
-            }
-            if (settings.versesCount > 1) {
-              Spacer(modifier = Modifier.width(8.dp))
               CompactStepper(
                 valueText = "+${settings.verseJumpStep}",
                 onDecrement = { if (settings.verseJumpStep > 1) onVerseJumpStepChanged(settings.verseJumpStep - 1) },
@@ -490,10 +577,8 @@ fun SettingsScreen(
                 valueColor = MaterialTheme.colorScheme.secondary
               )
             }
-          }
 
-          if (settings.versesCount > 1) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             val maxChips = minOf(settings.versesCount, 5)
             FlowRow(
               modifier = Modifier.fillMaxWidth(),
@@ -626,6 +711,31 @@ fun SettingsScreen(
 
           Spacer(modifier = Modifier.height(14.dp))
 
+          Text(
+            text = "Audio Playback Speed",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            listOf(1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { spd ->
+              val isSelected = kotlin.math.abs(selectedAudioSpeed - spd) < 0.01f
+              OptionChip(
+                label = formatSpeedLabel(spd),
+                selected = isSelected,
+                onClick = { onAudioSpeedChanged(spd) },
+                modifier = Modifier.testTag("audio_speed_chip_${spd}")
+              )
+            }
+          }
+
+          Spacer(modifier = Modifier.height(14.dp))
+
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -657,12 +767,38 @@ fun SettingsScreen(
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
 
-          Text(
-            text = "Target Repetitions per Ayah: ${settings.repeatCountGoal}x",
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "Target Repetitions per Ayah",
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+              text = "${settings.repeatCountGoal}x",
+              fontWeight = FontWeight.Bold,
+              fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.secondary
+            )
+          }
+          Spacer(modifier = Modifier.height(8.dp))
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            listOf(3, 5, 7, 10, 20).forEach { goal ->
+              OptionChip(
+                label = "${goal}x",
+                selected = settings.repeatCountGoal == goal,
+                onClick = { onRepeatGoalChanged(goal) }
+              )
+            }
+          }
           Slider(
             value = settings.repeatCountGoal.toFloat().coerceIn(1f, 20f),
             onValueChange = { onRepeatGoalChanged(it.toInt()) },
@@ -672,6 +808,14 @@ fun SettingsScreen(
               activeTrackColor = MaterialTheme.colorScheme.primary,
               inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
             )
+          )
+
+          HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+          AudioRepetitionControls(
+            settings = settings,
+            onRecitationPauseChanged = onRecitationPauseChanged,
+            onBlockRepeatChanged = onBlockRepeatChanged
           )
         }
       }
@@ -686,24 +830,215 @@ fun SettingsScreen(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
-          Text(
-            text = "Arabic Font Size: ${settings.arabicFontSizeSp} sp",
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface
-          )
-          Slider(
-            value = settings.arabicFontSizeSp.toFloat().coerceIn(10f, 44f),
-            onValueChange = { onFontSizeChanged(it.toInt()) },
-            valueRange = 10f..44f,
-            colors = SliderDefaults.colors(
-              thumbColor = MaterialTheme.colorScheme.primary,
-              activeTrackColor = MaterialTheme.colorScheme.primary,
-              inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "Arabic Font Size",
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.onSurface
             )
-          )
+            Text(
+              text = "${settings.arabicFontSizeSp} sp",
+              fontWeight = FontWeight.Bold,
+              fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.primary
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text("10sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Slider(
+              value = settings.arabicFontSizeSp.toFloat().coerceIn(10f, 44f),
+              onValueChange = { onFontSizeChanged(it.toInt()) },
+              valueRange = 10f..44f,
+              modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp)
+                .testTag("font_size_slider"),
+              colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+              )
+            )
+            Text("44sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
 
-          HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+          HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+          // Highlight Quranic Linking Words (أدوات الربط)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Highlight Linking Words (أدوات الربط)",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+              )
+              Text(
+                text = "Colors Quranic connectors and attached وَ/فَ particles without altering Uthmani text or diacritics.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Switch(
+              checked = highlightLinkingWords,
+              onCheckedChange = onHighlightLinkingWordsChanged,
+              modifier = Modifier.testTag("highlight_linking_words_switch"),
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary
+              )
+            )
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+
+          val safeColorHex = sanitizeLinkingColorHex(linkingWordsColorHex)
+          val onDarkPreviewSurface = MaterialTheme.colorScheme.surfaceVariant.luminance() < 0.5f
+          val resolvedPreviewColor = resolveLinkingColor(safeColorHex, onDarkPreviewSurface)
+          val waqfPreviewColor = if (onDarkPreviewSurface) GoldLight else GoldDark
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "Highlight Color",
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Medium,
+              color = if (highlightLinkingWords) {
+                MaterialTheme.colorScheme.onSurface
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              }
+            )
+            Text(
+              text = linkingColorDisplayName(safeColorHex),
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (highlightLinkingWords) resolvedPreviewColor else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            LINKING_WORD_COLOR_OPTIONS.forEach { option ->
+              val isSelected = safeColorHex == option.hex
+              val swatchColor = Color(if (onDarkPreviewSurface) option.darkBackgroundArgb else option.lightBackgroundArgb)
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .size(48.dp)
+                  .clip(CircleShape)
+                  .clickable(
+                    enabled = highlightLinkingWords,
+                    role = Role.RadioButton,
+                    onClick = { onLinkingWordsColorHexChanged(option.hex) }
+                  )
+                  .semantics {
+                    contentDescription = "${option.name} highlight color"
+                    selected = isSelected
+                  }
+                  .testTag("linking_color_swatch_${option.hex}")
+              ) {
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (highlightLinkingWords) swatchColor else swatchColor.copy(alpha = 0.35f))
+                    .border(
+                      width = if (isSelected) 2.5.dp else 1.dp,
+                      color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                      shape = CircleShape
+                    )
+                ) {
+                  if (isSelected) {
+                    Icon(
+                      imageVector = Icons.Default.Check,
+                      contentDescription = null,
+                      tint = if (swatchColor.luminance() > 0.55f) Color.Black else Color.White,
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+
+          // Live RTL Uthmani Preview
+          val previewSample = "وَلَٰكِنَّ أَكْثَرَهُمْ لَا يَعْلَمُونَ ۚ فَسَبِّحْ بِحَمْدِ رَبِّكَ"
+          val previewAnnotated = remember(previewSample, highlightLinkingWords, resolvedPreviewColor, waqfPreviewColor) {
+            buildAnnotatedString {
+              val tokens = previewSample.split(Regex("\\s+")).filter { it.isNotBlank() }
+              tokens.forEachIndexed { index, token ->
+                appendArabicTokenWithHighlighting(
+                  rawToken = token,
+                  highlightLinkingWords = highlightLinkingWords,
+                  linkingColor = resolvedPreviewColor,
+                  waqfColor = waqfPreviewColor
+                )
+                if (index < tokens.lastIndex) append(" ")
+              }
+            }
+          }
+
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+              Text(
+                text = "Preview",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.Start)
+              )
+              Spacer(modifier = Modifier.height(6.dp))
+              CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Text(
+                  text = previewAnnotated,
+                  fontSize = 21.sp,
+                  lineHeight = 36.sp,
+                  fontFamily = FontFamily.Serif,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.fillMaxWidth()
+                )
+              }
+            }
+          }
+
+          HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
           Text(
             text = "Pure Arabic Hifz Mode",
@@ -719,6 +1054,18 @@ fun SettingsScreen(
           )
         }
       }
+    }
+
+    // 5b. Offline Quran Text & Cache Limit
+    item {
+      OfflineQuranAndCacheCard(
+        downloadedSurahsCount = downloadedSurahsCount,
+        offlineDownload = offlineDownload,
+        cacheLimitMb = settings.cacheLimitMb,
+        onStartDownloadFullQuran = onStartDownloadFullQuran,
+        onCancelDownloadFullQuran = onCancelDownloadFullQuran,
+        onCacheLimitChanged = onCacheLimitChanged
+      )
     }
 
     // 6. Backup, Restore & Storage

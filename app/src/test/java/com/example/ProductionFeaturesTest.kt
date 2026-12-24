@@ -12,6 +12,9 @@ import com.example.diagnostics.LogLevel
 import com.example.ui.screens.isStandaloneWaqfToken
 import com.example.ui.screens.pickRandomOccludedWords
 import com.example.ui.screens.splitTrailingWaqf
+import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.QuranLinkingWordsHighlighter
+import com.example.ui.text.sanitizeLinkingColorHex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -212,5 +215,71 @@ class ProductionFeaturesTest {
     val parsed = BackupManager.parseAndValidate(json)
     assertTrue(parsed is BackupImportResult.Success)
     assertEquals(10, (parsed as BackupImportResult.Success).backup.settings.arabicFontSizeSp)
+  }
+
+  @Test
+  fun `linking words highlighter matches standalone and attached particles without altering text`() {
+    val standaloneWords = listOf("إِنَّ", "ثُمَّ", "فَلَمَّا", "وَلَٰكِنْ", "أَوْ", "إِذَا", "قَدْ", "لَا")
+    standaloneWords.forEach { word ->
+      val ranges = QuranLinkingWordsHighlighter.findHighlightRanges(word)
+      assertEquals("Expected full highlight for '$word'", 1, ranges.size)
+      assertEquals(0, ranges.first().first)
+      assertEquals(word.lastIndex, ranges.first().last)
+    }
+
+    val attachedWords = listOf("وَٱلشَّمْسِ", "فَسَيَجْعَلُ")
+    attachedWords.forEach { word ->
+      val ranges = QuranLinkingWordsHighlighter.findHighlightRanges(word)
+      assertEquals("Expected prefix highlight for '$word'", 1, ranges.size)
+      val highlighted = word.substring(ranges.first().first, ranges.first().last + 1)
+      assertTrue(
+        "Only prefix particle should be highlighted in '$word', got '$highlighted'",
+        highlighted.length < word.length && (highlighted.startsWith("و") || highlighted.startsWith("ف"))
+      )
+    }
+
+    val nonLinkingWords = listOf("وَجَدَ", "وَلَدَ", "فَتَحَ", "فَعَلَ", "كَانَ", "لَيْلًا", "مـ", "لا", "ج", "صلى", "قلى", "ۛ")
+    nonLinkingWords.forEach { word ->
+      assertTrue(
+        "Word/mark '$word' must not be highlighted as a linking word",
+        QuranLinkingWordsHighlighter.findHighlightRanges(word).isEmpty()
+      )
+    }
+
+    assertEquals(DEFAULT_LINKING_WORDS_COLOR_HEX, sanitizeLinkingColorHex(null))
+    assertEquals(DEFAULT_LINKING_WORDS_COLOR_HEX, sanitizeLinkingColorHex("INVALID"))
+    assertEquals("4DD0E1", sanitizeLinkingColorHex("#4dd0e1"))
+  }
+
+  @Test
+  fun `backup round-trips linking word preferences and stays backward compatible`() {
+    val json = BackupManager.exportToJson(
+      settings = UserSettingsEntity(),
+      themeMode = AppThemeMode.LIGHT,
+      repeatSingleVerseAudio = false,
+      highlightLinkingWords = true,
+      linkingWordsColorHex = "4DD0E1",
+      allAyahs = emptyList()
+    )
+    val parsed = BackupManager.parseAndValidate(json)
+    assertTrue(parsed is BackupImportResult.Success)
+    val backup = (parsed as BackupImportResult.Success).backup
+    assertTrue(backup.highlightLinkingWords)
+    assertEquals("4DD0E1", backup.linkingWordsColorHex)
+
+    val legacyV1Json = """
+      {
+        "format": "quran_memorizer_backup",
+        "schemaVersion": 1,
+        "preferences": { "themeMode": "LIGHT" },
+        "settings": { "versesCount": 1, "verseJumpStep": 1 },
+        "progress": []
+      }
+    """.trimIndent()
+    val legacyParsed = BackupManager.parseAndValidate(legacyV1Json)
+    assertTrue(legacyParsed is BackupImportResult.Success)
+    val legacyBackup = (legacyParsed as BackupImportResult.Success).backup
+    assertFalse(legacyBackup.highlightLinkingWords)
+    assertEquals(DEFAULT_LINKING_WORDS_COLOR_HEX, legacyBackup.linkingWordsColorHex)
   }
 }

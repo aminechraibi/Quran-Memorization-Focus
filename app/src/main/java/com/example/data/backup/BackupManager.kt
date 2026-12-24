@@ -1,8 +1,12 @@
 package com.example.data.backup
 
+import com.example.audio.AudioCacheManager
 import com.example.data.local.AyahEntity
+import com.example.data.local.AyahProgressEntity
 import com.example.data.local.UserSettingsEntity
 import com.example.data.preferences.AppThemeMode
+import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.sanitizeLinkingColorHex
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,13 +14,21 @@ data class BackupAyahProgress(
   val id: Int,
   val isCompleted: Boolean,
   val repetitionCount: Int,
-  val lastReviewedTimestamp: Long
+  val lastReviewedTimestamp: Long,
+  val isBookmarked: Boolean = false,
+  val easeFactor: Float = 2.5f,
+  val intervalDays: Int = 0,
+  val reviewRepetitions: Int = 0,
+  val nextReviewTimestamp: Long = 0L,
+  val difficultyLevel: Int = 0
 )
 
 data class ValidatedBackup(
   val schemaVersion: Int,
   val themeMode: AppThemeMode,
   val repeatSingleVerseAudio: Boolean,
+  val highlightLinkingWords: Boolean = false,
+  val linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
   val settings: UserSettingsEntity,
   val progress: List<BackupAyahProgress>
 )
@@ -28,12 +40,12 @@ sealed class BackupImportResult {
 
 /**
  * Credential-free JSON backup/restore serializer & validator.
- * Uses Android's built-in org.json to avoid unnecessary dependencies.
+ * Exports schemaVersion = 2 while remaining 100% backward compatible with schemaVersion = 1 backups.
  */
 object BackupManager {
 
-  const val SCHEMA_VERSION = 1
-  const val MAX_BACKUP_BYTES = 2 * 1024 * 1024 // 2 MB sanity limit
+  const val SCHEMA_VERSION = 2
+  const val MAX_BACKUP_BYTES = 4 * 1024 * 1024 // 4 MB sanity limit
 
   private val ALLOWED_RECITERS = setOf(
     "Husary_128kbps",
@@ -47,7 +59,10 @@ object BackupManager {
     settings: UserSettingsEntity,
     themeMode: AppThemeMode,
     repeatSingleVerseAudio: Boolean,
-    allAyahs: List<AyahEntity>
+    allAyahs: List<AyahEntity>,
+    highlightLinkingWords: Boolean = false,
+    linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
+    progressEntities: List<AyahProgressEntity> = emptyList()
   ): String {
     val root = JSONObject().apply {
       put("format", "quran_memorizer_backup")
@@ -57,6 +72,8 @@ object BackupManager {
       put("preferences", JSONObject().apply {
         put("themeMode", themeMode.name)
         put("repeatSingleVerseAudio", repeatSingleVerseAudio)
+        put("highlightLinkingWords", highlightLinkingWords)
+        put("linkingWordsColorHex", sanitizeLinkingColorHex(linkingWordsColorHex))
       })
 
       put("settings", JSONObject().apply {
@@ -72,21 +89,51 @@ object BackupManager {
         put("offlineAudioCacheEnabled", settings.offlineAudioCacheEnabled)
         put("versesCount", settings.versesCount.coerceIn(1, 10))
         put("verseJumpStep", settings.verseJumpStep.coerceIn(1, settings.versesCount.coerceIn(1, 10)))
+        put("cacheLimitMb", settings.cacheLimitMb.coerceIn(AudioCacheManager.MIN_CACHE_LIMIT_MB, AudioCacheManager.MAX_CACHE_LIMIT_MB))
+        put("recitationPauseSeconds", settings.recitationPauseSeconds.coerceIn(0, 10))
+        put("blockRepeatCount", settings.blockRepeatCount.coerceIn(1, 10))
+        put("wordHidePercent", settings.wordHidePercent.coerceIn(10, 80))
+        put("dailyNewTarget", settings.dailyNewTarget.coerceIn(1, 100))
+        put("dailyReviewTarget", settings.dailyReviewTarget.coerceIn(1, 200))
+        put("quietHoursEnabled", settings.quietHoursEnabled)
+        put("quietHoursStartMinutes", settings.quietHoursStartMinutes.coerceIn(0, 1439))
+        put("quietHoursEndMinutes", settings.quietHoursEndMinutes.coerceIn(0, 1439))
       })
 
       val progressArray = JSONArray()
-      allAyahs
-        .filter { it.isCompleted || it.repetitionCount > 0 || it.lastReviewedTimestamp > 0L }
-        .forEach { ayah ->
-          progressArray.put(
-            JSONObject().apply {
-              put("id", ayah.id)
-              put("isCompleted", ayah.isCompleted)
-              put("repetitionCount", ayah.repetitionCount.coerceAtLeast(0))
-              put("lastReviewedTimestamp", ayah.lastReviewedTimestamp.coerceAtLeast(0L))
-            }
-          )
-        }
+      if (progressEntities.isNotEmpty()) {
+        progressEntities
+          .filter { it.isCompleted || it.repetitionCount > 0 || it.lastReviewedTimestamp > 0L || it.isBookmarked }
+          .forEach { p ->
+            progressArray.put(
+              JSONObject().apply {
+                put("id", p.ayahId)
+                put("isCompleted", p.isCompleted)
+                put("repetitionCount", p.repetitionCount.coerceAtLeast(0))
+                put("lastReviewedTimestamp", p.lastReviewedTimestamp.coerceAtLeast(0L))
+                put("isBookmarked", p.isBookmarked)
+                put("easeFactor", p.easeFactor.coerceIn(1.3f, 3.5f).toDouble())
+                put("intervalDays", p.intervalDays.coerceIn(0, 365))
+                put("reviewRepetitions", p.reviewRepetitions.coerceAtLeast(0))
+                put("nextReviewTimestamp", p.nextReviewTimestamp.coerceAtLeast(0L))
+                put("difficultyLevel", p.difficultyLevel.coerceIn(0, 2))
+              }
+            )
+          }
+      } else {
+        allAyahs
+          .filter { it.isCompleted || it.repetitionCount > 0 || it.lastReviewedTimestamp > 0L }
+          .forEach { ayah ->
+            progressArray.put(
+              JSONObject().apply {
+                put("id", ayah.id)
+                put("isCompleted", ayah.isCompleted)
+                put("repetitionCount", ayah.repetitionCount.coerceAtLeast(0))
+                put("lastReviewedTimestamp", ayah.lastReviewedTimestamp.coerceAtLeast(0L))
+              }
+            )
+          }
+      }
       put("progress", progressArray)
     }
 
@@ -98,7 +145,7 @@ object BackupManager {
       return BackupImportResult.Error("Backup file is empty.")
     }
     if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
-      return BackupImportResult.Error("Backup file exceeds the 2 MB limit.")
+      return BackupImportResult.Error("Backup file exceeds the 4 MB limit.")
     }
 
     return try {
@@ -116,6 +163,10 @@ object BackupManager {
       val prefsObj = root.optJSONObject("preferences")
       val themeMode = AppThemeMode.fromString(prefsObj?.optString("themeMode"))
       val repeatSingle = prefsObj?.optBoolean("repeatSingleVerseAudio", false) ?: false
+      val highlightLinking = prefsObj?.optBoolean("highlightLinkingWords", false) ?: false
+      val linkingColorHex = sanitizeLinkingColorHex(
+        prefsObj?.optString("linkingWordsColorHex", DEFAULT_LINKING_WORDS_COLOR_HEX)
+      )
 
       val settingsObj = root.optJSONObject("settings")
         ?: return BackupImportResult.Error("Backup is missing settings data.")
@@ -140,7 +191,17 @@ object BackupManager {
         offlineAudioCacheEnabled = settingsObj.optBoolean("offlineAudioCacheEnabled", true),
         themeDimMode = false,
         versesCount = versesCount,
-        verseJumpStep = verseJumpStep
+        verseJumpStep = verseJumpStep,
+        cacheLimitMb = settingsObj.optInt("cacheLimitMb", AudioCacheManager.DEFAULT_CACHE_LIMIT_MB)
+          .coerceIn(AudioCacheManager.MIN_CACHE_LIMIT_MB, AudioCacheManager.MAX_CACHE_LIMIT_MB),
+        recitationPauseSeconds = settingsObj.optInt("recitationPauseSeconds", 0).coerceIn(0, 10),
+        blockRepeatCount = settingsObj.optInt("blockRepeatCount", 1).coerceIn(1, 10),
+        wordHidePercent = settingsObj.optInt("wordHidePercent", 40).coerceIn(10, 80),
+        dailyNewTarget = settingsObj.optInt("dailyNewTarget", 5).coerceIn(1, 100),
+        dailyReviewTarget = settingsObj.optInt("dailyReviewTarget", 10).coerceIn(1, 200),
+        quietHoursEnabled = settingsObj.optBoolean("quietHoursEnabled", false),
+        quietHoursStartMinutes = settingsObj.optInt("quietHoursStartMinutes", 22 * 60).coerceIn(0, 1439),
+        quietHoursEndMinutes = settingsObj.optInt("quietHoursEndMinutes", 6 * 60).coerceIn(0, 1439)
       )
 
       val progressList = mutableListOf<BackupAyahProgress>()
@@ -164,7 +225,13 @@ object BackupManager {
               id = id,
               isCompleted = item.optBoolean("isCompleted", false),
               repetitionCount = reps,
-              lastReviewedTimestamp = item.optLong("lastReviewedTimestamp", 0L).coerceAtLeast(0L)
+              lastReviewedTimestamp = item.optLong("lastReviewedTimestamp", 0L).coerceAtLeast(0L),
+              isBookmarked = item.optBoolean("isBookmarked", false),
+              easeFactor = item.optDouble("easeFactor", 2.5).toFloat().coerceIn(1.3f, 3.5f),
+              intervalDays = item.optInt("intervalDays", 0).coerceIn(0, 365),
+              reviewRepetitions = item.optInt("reviewRepetitions", 0).coerceAtLeast(0),
+              nextReviewTimestamp = item.optLong("nextReviewTimestamp", 0L).coerceAtLeast(0L),
+              difficultyLevel = item.optInt("difficultyLevel", 0).coerceIn(0, 2)
             )
           )
         }
@@ -175,6 +242,8 @@ object BackupManager {
           schemaVersion = schemaVersion,
           themeMode = themeMode,
           repeatSingleVerseAudio = repeatSingle,
+          highlightLinkingWords = highlightLinking,
+          linkingWordsColorHex = linkingColorHex,
           settings = settings,
           progress = progressList
         )

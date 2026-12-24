@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,40 +27,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Numbers
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,6 +69,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.QuranSurahDirectory
 import com.example.data.model.SurahInfo
+import com.example.ui.components.formatSpeedLabel
+import com.example.ui.text.linkingColorDisplayName
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldDark
@@ -93,16 +85,10 @@ fun HomeScreen(
   uiState: QuranUiState,
   onLaunchTestUnlock: () -> Unit,
   onSelectSurahAndAyah: (surahNumber: Int, ayahNumber: Int) -> Unit,
-  onUnlockEnabledChanged: (Boolean) -> Unit,
-  onCooldownChanged: (Int) -> Unit,
-  onRepeatGoalChanged: (Int) -> Unit,
-  onFontSizeChanged: (Int) -> Unit,
-  onReciterChanged: (String) -> Unit,
-  onAudioSpeedChanged: (Float) -> Unit,
-  onAutoPlayChanged: (Boolean) -> Unit,
-  onVersesCountChanged: (Int) -> Unit = {},
-  onVerseJumpStepChanged: (Int) -> Unit = {},
-  onNavigateToSurahs: () -> Unit = {}
+  onNavigateToSurahs: () -> Unit = {},
+  onOpenProgress: () -> Unit = {},
+  onClearSnooze: () -> Unit = {},
+  onOpenSettings: () -> Unit = {}
 ) {
   val currentAyah = uiState.currentAyah
   val settings = uiState.settings
@@ -172,24 +158,29 @@ fun HomeScreen(
       )
     }
 
-    // 3. ESSENTIAL CONFIGURATIONS ONLY
+    // 3. COMPACT DAILY PLAN & REVISION QUEUE
     item {
-      EssentialConfigsCard(
+      DailyPlanStatusCard(
         settings = settings,
-        selectedAudioSpeed = uiState.audioState.playbackSpeed,
-        onUnlockEnabledChanged = onUnlockEnabledChanged,
-        onCooldownChanged = onCooldownChanged,
-        onRepeatGoalChanged = onRepeatGoalChanged,
-        onFontSizeChanged = onFontSizeChanged,
-        onReciterChanged = onReciterChanged,
-        onAudioSpeedChanged = onAudioSpeedChanged,
-        onAutoPlayChanged = onAutoPlayChanged,
-        onVersesCountChanged = onVersesCountChanged,
-        onVerseJumpStepChanged = onVerseJumpStepChanged
+        dueCount = uiState.dueReviewAyahIds.size,
+        bookmarkedCount = uiState.bookmarkedAyahIds.size,
+        onOpenProgress = onOpenProgress,
+        onClearSnooze = onClearSnooze
       )
     }
 
-    // 4. BRIEF PROGRESS STATS
+    // 4. COMPACT ACTIVE CONFIGURATION SUMMARY (Single source of truth lives in Settings)
+    item {
+      ActiveSettingsSummaryCard(
+        settings = settings,
+        audioSpeed = uiState.audioState.playbackSpeed,
+        highlightLinkingWords = uiState.highlightLinkingWords,
+        linkingWordsColorHex = uiState.linkingWordsColorHex,
+        onOpenSettings = onOpenSettings
+      )
+    }
+
+    // 5. BRIEF PROGRESS STATS
     item {
       MemorizationQuickStats(
         completedCount = uiState.completedCount,
@@ -314,7 +305,7 @@ private fun HeroLaunchCard(
             text = if (settings.unlockDisplayEnabled) {
               "Unlock trigger: ACTIVE (${if (settings.cooldownMinutes == 0) "Every unlock" else "${settings.cooldownMinutes} min cooldown"})"
             } else {
-              "Unlock trigger: PAUSED (Enable in settings below)"
+              "Unlock trigger: PAUSED (Enable in Settings)"
             },
             color = Color(0xFFD4E6DF),
             fontSize = 12.sp,
@@ -547,6 +538,9 @@ private fun SurahAndAyahSelectorCard(
       Spacer(modifier = Modifier.height(12.dp))
 
       // Ayah Selector Controls (Stepper + Jump Button)
+      val canGoPrev = !(surahInfo.number == 1 && ayahNumber <= 1)
+      val canGoNext = !(surahInfo.number == 114 && ayahNumber >= surahInfo.numberOfAyahs)
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -555,16 +549,25 @@ private fun SurahAndAyahSelectorCard(
         // Previous Ayah button (48.dp touch target)
         IconButton(
           onClick = onPreviousAyah,
+          enabled = canGoPrev,
           modifier = Modifier.testTag("prev_ayah_stepper_button")
         ) {
           Box(
             modifier = Modifier
               .size(40.dp)
               .clip(CircleShape)
-              .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+              .background(
+                if (canGoPrev) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+              ),
             contentAlignment = Alignment.Center
           ) {
-            Icon(Icons.Default.Remove, contentDescription = "Previous Ayah", tint = MaterialTheme.colorScheme.primary)
+            Icon(
+              Icons.Default.Remove,
+              contentDescription = "Previous Ayah",
+              tint = if (canGoPrev) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+            )
           }
         }
 
@@ -610,16 +613,25 @@ private fun SurahAndAyahSelectorCard(
         // Next Ayah button (48.dp touch target)
         IconButton(
           onClick = onNextAyah,
+          enabled = canGoNext,
           modifier = Modifier.testTag("next_ayah_stepper_button")
         ) {
           Box(
             modifier = Modifier
               .size(40.dp)
               .clip(CircleShape)
-              .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+              .background(
+                if (canGoNext) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+              ),
             contentAlignment = Alignment.Center
           ) {
-            Icon(Icons.Default.Add, contentDescription = "Next Ayah", tint = MaterialTheme.colorScheme.primary)
+            Icon(
+              Icons.Default.Add,
+              contentDescription = "Next Ayah",
+              tint = if (canGoNext) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+            )
           }
         }
       }
@@ -628,24 +640,48 @@ private fun SurahAndAyahSelectorCard(
 }
 
 /**
- * Essential configurations only card:
- * Unlock toggle, repetition goal, font size, reciter speed, and cooldown.
+ * Compact read-only summary of active memorization preferences.
+ * Avoids duplicating all controls on both Home and Settings screens.
  */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EssentialConfigsCard(
+private fun ActiveSettingsSummaryCard(
   settings: com.example.data.local.UserSettingsEntity,
-  selectedAudioSpeed: Float = 1.0f,
-  onUnlockEnabledChanged: (Boolean) -> Unit,
-  onCooldownChanged: (Int) -> Unit,
-  onRepeatGoalChanged: (Int) -> Unit,
-  onFontSizeChanged: (Int) -> Unit,
-  onReciterChanged: (String) -> Unit,
-  onAudioSpeedChanged: (Float) -> Unit,
-  onAutoPlayChanged: (Boolean) -> Unit,
-  onVersesCountChanged: (Int) -> Unit = {},
-  onVerseJumpStepChanged: (Int) -> Unit = {}
+  audioSpeed: Float,
+  highlightLinkingWords: Boolean,
+  linkingWordsColorHex: String,
+  onOpenSettings: () -> Unit
 ) {
+  val reciterShortName = when (settings.selectedReciter) {
+    "Husary_128kbps" -> "Al-Hussary"
+    "Husary_Muallim_128kbps" -> "Al-Hussary (Mu'allim)"
+    "Alafasy_128kbps" -> "Al-Afasy"
+    "Abdul_Basit_Murattal_192kbps" -> "Abdul Basit"
+    "Minshawy_Murattal_128kbps" -> "El-Minshawi"
+    else -> "Al-Hussary"
+  }
+  val cooldownLabel = when (settings.cooldownMinutes) {
+    0 -> "Every unlock"
+    60 -> "1 hour"
+    else -> "${settings.cooldownMinutes} min"
+  }
+  val linkingLabel = if (highlightLinkingWords) {
+    "Linking: ${linkingColorDisplayName(linkingWordsColorHex)}"
+  } else {
+    "Linking: Off"
+  }
+
+  val pills = buildList {
+    add(if (settings.unlockDisplayEnabled) "Unlock: $cooldownLabel" else "Unlock: Paused")
+    add("${settings.versesCount}v • +${settings.verseJumpStep}")
+    add("Goal: ${settings.repeatCountGoal}x")
+    add("Hide: ${settings.wordHidePercent}%")
+    add("Font: ${settings.arabicFontSizeSp}sp")
+    add("$reciterShortName • ${formatSpeedLabel(audioSpeed)}")
+    if (settings.quietHoursEnabled) add("Quiet Hours: On")
+    add(linkingLabel)
+  }
+
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(20.dp),
@@ -658,398 +694,197 @@ private fun EssentialConfigsCard(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(18.dp)
+        .padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-          imageVector = Icons.Default.Tune,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = "Memorization Settings",
-          fontSize = 16.sp,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface
-        )
-      }
-
-      Spacer(modifier = Modifier.height(16.dp))
-
-      // 1. UNLOCK DISPLAY TOGGLE
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "Show on Phone Unlock",
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Icon(
+            imageVector = Icons.Default.Tune,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
           )
-          Text(
-            text = "Presents full-screen Ayah automatically upon unlocking phone",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Switch(
-          checked = settings.unlockDisplayEnabled,
-          onCheckedChange = onUnlockEnabledChanged,
-          modifier = Modifier.testTag("unlock_enabled_switch"),
-          colors = SwitchDefaults.colors(
-            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-            checkedTrackColor = MaterialTheme.colorScheme.primary
-          )
-        )
-      }
-
-      HorizontalDivider(
-        modifier = Modifier.padding(vertical = 14.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-      )
-
-      // 2. VERSES DISPLAYED AT ONCE (Default 1, Min 1, Max 10)
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Verses Displayed at Once",
-              fontSize = 14.sp,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-              text = "Consecutive verses shown together (1 to 10)",
-              fontSize = 11.sp,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
           Spacer(modifier = Modifier.width(8.dp))
-          com.example.ui.components.CompactStepper(
-            valueText = "${settings.versesCount}",
-            onDecrement = { if (settings.versesCount > 1) onVersesCountChanged(settings.versesCount - 1) },
-            onIncrement = { if (settings.versesCount < 10) onVersesCountChanged(settings.versesCount + 1) },
-            decrementEnabled = settings.versesCount > 1,
-            incrementEnabled = settings.versesCount < 10,
-            decrementDescription = "Decrease verses",
-            incrementDescription = "Increase verses"
+          Text(
+            text = "Active Configuration",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
           )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        androidx.compose.foundation.layout.FlowRow(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          listOf(1, 2, 3, 5, 7, 10).forEach { count ->
-            com.example.ui.components.OptionChip(
-              label = "${count}v",
-              selected = settings.versesCount == count,
-              onClick = { onVersesCountChanged(count) }
-            )
-          }
         }
       }
 
-      HorizontalDivider(
-        modifier = Modifier.padding(vertical = 14.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-      )
-
-      // 3. PROGRESSION JUMP / SKIP STEP (1 to versesCount)
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Progression Jump Step",
-              fontSize = 14.sp,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        pills.forEach { label ->
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = androidx.compose.foundation.BorderStroke(
+              1.dp,
+              MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
             )
-            Text(
-              text = if (settings.versesCount > 1) {
-                "Advance by up to ${settings.versesCount} verses on Next/Prev or unlock"
-              } else {
-                "Advances by 1 verse on each progression"
-              },
-              fontSize = 11.sp,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
-
-          if (settings.versesCount > 1) {
-            Spacer(modifier = Modifier.width(8.dp))
-            com.example.ui.components.CompactStepper(
-              valueText = "+${settings.verseJumpStep}",
-              onDecrement = { if (settings.verseJumpStep > 1) onVerseJumpStepChanged(settings.verseJumpStep - 1) },
-              onIncrement = { if (settings.verseJumpStep < settings.versesCount) onVerseJumpStepChanged(settings.verseJumpStep + 1) },
-              decrementEnabled = settings.verseJumpStep > 1,
-              incrementEnabled = settings.verseJumpStep < settings.versesCount,
-              decrementDescription = "Decrease jump",
-              incrementDescription = "Increase jump",
-              valueColor = MaterialTheme.colorScheme.secondary
-            )
-          }
-        }
-
-        if (settings.versesCount > 1) {
-          Spacer(modifier = Modifier.height(8.dp))
-          val maxChips = minOf(settings.versesCount, 5)
-          androidx.compose.foundation.layout.FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            (1..maxChips).forEach { step ->
-              val label = when (step) {
-                1 -> "1 • Rolling"
-                settings.versesCount -> "$step • Next block"
-                else -> "Skip $step"
+            Text(
+              text = label,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Medium,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+          }
+        }
+      }
+
+      OutlinedButton(
+        onClick = onOpenSettings,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("open_settings_summary_button"),
+        shape = RoundedCornerShape(12.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Default.Settings,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("Edit in Settings", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+      }
+    }
+  }
+}
+
+@Composable
+private fun DailyPlanStatusCard(
+  settings: com.example.data.local.UserSettingsEntity,
+  dueCount: Int,
+  bookmarkedCount: Int,
+  onOpenProgress: () -> Unit,
+  onClearSnooze: () -> Unit
+) {
+  val now = System.currentTimeMillis()
+  val isSnoozed = settings.snoozeUntilTimestamp > now
+  val isSkipArmed = settings.skipNextUnlock
+  val todayKey = com.example.memorization.SpacedRepetitionScheduler.todayDateKey(now)
+  val newToday = if (settings.dailyStatsDate == todayKey) settings.dailyNewCount else 0
+  val reviewedToday = if (settings.dailyStatsDate == todayKey) settings.dailyReviewedCount else 0
+
+  Card(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable { onOpenProgress() },
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = androidx.compose.foundation.BorderStroke(
+      1.dp,
+      MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    )
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(
+          text = "Daily Plan & Revision",
+          fontSize = 15.sp,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+          text = "View Queue →",
+          fontSize = 12.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = EmeraldPrimary
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Surface(
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ) {
+          Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$newToday/${settings.dailyNewTarget}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = EmeraldPrimary)
+            Text("New", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+        Surface(
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ) {
+          Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$reviewedToday/${settings.dailyReviewTarget}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = GoldDark)
+            Text("Reviewed", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+        Surface(
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(12.dp),
+          color = if (dueCount > 0) RepeatAmber.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ) {
+          Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$dueCount", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = if (dueCount > 0) RepeatAmber else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Due", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+        Surface(
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ) {
+          Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$bookmarkedCount", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.secondary)
+            Text("Saved", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+      }
+
+      if (isSnoozed || isSkipArmed) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = RepeatAmber.copy(alpha = 0.15f),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            val minsLeft = ((settings.snoozeUntilTimestamp - now) / 60_000L).coerceAtLeast(1L)
+            Text(
+              text = if (isSnoozed) "Snoozed (${minsLeft}m left)" else "Next unlock will be skipped",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Medium,
+              color = RepeatAmber
+            )
+            if (isSnoozed) {
+              TextButton(onClick = onClearSnooze, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("Resume", fontSize = 11.sp)
               }
-              com.example.ui.components.OptionChip(
-                label = label,
-                selected = settings.verseJumpStep == step,
-                onClick = { onVerseJumpStepChanged(step) },
-                selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                selectedContentColor = MaterialTheme.colorScheme.onSecondary
-              )
             }
           }
-        }
-      }
-
-      HorizontalDivider(
-        modifier = Modifier.padding(vertical = 14.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-      )
-
-      // 4. REPETITION GOAL
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Text(
-            text = "Repetition Goal per Ayah",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
-          )
-          Text(
-            text = "${settings.repeatCountGoal} times",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.secondary
-          )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        androidx.compose.foundation.layout.FlowRow(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          listOf(3, 5, 7, 10, 20).forEach { goal ->
-            com.example.ui.components.OptionChip(
-              label = "${goal}x",
-              selected = settings.repeatCountGoal == goal,
-              onClick = { onRepeatGoalChanged(goal) }
-            )
-          }
-        }
-      }
-
-      HorizontalDivider(
-        modifier = Modifier.padding(vertical = 14.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-      )
-
-      // 5. UNLOCK SCREEN FONT SIZE (Clean slider without crowded tick dots)
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Text(
-            text = "Unlock Screen Font Size",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
-          )
-          Text(
-            text = "${settings.arabicFontSizeSp} sp",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-          )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Text("10sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          Slider(
-            value = settings.arabicFontSizeSp.toFloat().coerceIn(10f, 44f),
-            onValueChange = { onFontSizeChanged(it.toInt()) },
-            valueRange = 10f..44f,
-            modifier = Modifier
-              .weight(1f)
-              .padding(horizontal = 10.dp)
-              .testTag("font_size_slider"),
-            colors = SliderDefaults.colors(
-              thumbColor = MaterialTheme.colorScheme.primary,
-              activeTrackColor = MaterialTheme.colorScheme.primary,
-              inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-          )
-          Text("44sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-      }
-
-      HorizontalDivider(
-        modifier = Modifier.padding(vertical = 14.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-      )
-
-      // 6. UNLOCK COOLDOWN (2x2 balanced grid so nothing ever wraps)
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-          text = "Unlock Cooldown",
-          fontSize = 14.sp,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-          text = "Avoids showing repeatedly if phone is unlocked multiple times within minutes",
-          fontSize = 11.sp,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        val cooldownRows = listOf(
-          listOf(0 to "Every unlock", 1 to "1 min"),
-          listOf(5 to "5 min", 15 to "15 min")
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          cooldownRows.forEach { rowItems ->
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              rowItems.forEach { (mins, label) ->
-                com.example.ui.components.OptionChip(
-                  label = label,
-                  selected = settings.cooldownMinutes == mins,
-                  onClick = { onCooldownChanged(mins) },
-                  modifier = Modifier.weight(1f)
-                )
-              }
-            }
-          }
-        }
-      }
-
-      HorizontalDivider(
-        modifier = Modifier.padding(vertical = 14.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-      )
-
-      // 7. RECITER & AUDIO PLAYBACK SPEED
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-          text = "Reciter Recitation",
-          fontSize = 14.sp,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        androidx.compose.foundation.layout.FlowRow(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          val reciters = listOf(
-            "Husary_128kbps" to "Al-Hussary",
-            "Alafasy_128kbps" to "Al-Afasy",
-            "Abdul_Basit_Murattal_192kbps" to "Abdul Basit"
-          )
-          reciters.forEach { (key, name) ->
-            com.example.ui.components.OptionChip(
-              label = name,
-              selected = settings.selectedReciter == key,
-              onClick = { onReciterChanged(key) }
-            )
-          }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-          text = "Audio Playback Speed",
-          fontSize = 13.sp,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        androidx.compose.foundation.layout.FlowRow(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          listOf(1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { spd ->
-            val isSelected = kotlin.math.abs(selectedAudioSpeed - spd) < 0.01f
-            com.example.ui.components.OptionChip(
-              label = com.example.ui.components.formatSpeedLabel(spd),
-              selected = isSelected,
-              onClick = { onAudioSpeedChanged(spd) }
-            )
-          }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Autoplay Audio",
-              fontSize = 13.sp,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-              text = "Stream recitation automatically when unlock screen appears",
-              fontSize = 11.sp,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
-          Spacer(modifier = Modifier.width(12.dp))
-          Switch(
-            checked = settings.autoPlayAudioOnUnlock,
-            onCheckedChange = onAutoPlayChanged,
-            colors = SwitchDefaults.colors(
-              checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-              checkedTrackColor = MaterialTheme.colorScheme.primary
-            )
-          )
         }
       }
     }

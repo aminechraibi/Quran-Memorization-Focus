@@ -1,22 +1,21 @@
 package com.example
 
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.service.UnlockMonitorService
 import com.example.ui.screens.MemorizeUnlockScreen
 import com.example.ui.theme.QuranMemorizerTheme
 import com.example.viewmodel.QuranViewModel
-
-import android.app.NotificationManager
-import androidx.activity.compose.BackHandler
-import com.example.service.UnlockMonitorService
 
 class UnlockAyahActivity : ComponentActivity() {
 
@@ -25,7 +24,6 @@ class UnlockAyahActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
-    // Clear alert notification if it was shown
     try {
       val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
       notificationManager?.cancel(UnlockMonitorService.NOTIFICATION_ID_ALERT)
@@ -40,6 +38,7 @@ class UnlockAyahActivity : ComponentActivity() {
 
       QuranMemorizerTheme(darkTheme = true) {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        val primaryId = uiState.currentAyah?.id ?: -1
 
         MemorizeUnlockScreen(
           ayah = uiState.currentAyah,
@@ -47,14 +46,30 @@ class UnlockAyahActivity : ComponentActivity() {
           settings = uiState.settings,
           audioState = uiState.audioState,
           isTestMode = false,
+          isBookmarked = primaryId in uiState.bookmarkedAyahIds,
+          nextVerseHint = uiState.nextVerseHint,
+          similarVerses = uiState.similarVerses,
+          highlightLinkingWords = uiState.highlightLinkingWords,
+          linkingWordsColorHex = uiState.linkingWordsColorHex,
           onFontSizeChanged = { viewModel.setArabicFontSize(it) },
+          onWordHidePercentChanged = { viewModel.setWordHidePercent(it) },
           onCycleAudioSpeed = { viewModel.cycleAudioSpeed() },
+          onToggleBookmark = { id -> viewModel.toggleBookmark(id) },
+          onSnoozeClicked = { mins ->
+            viewModel.snoozeUnlock(mins)
+            dismissUnlockActivity()
+          },
+          onSkipSessionClicked = {
+            viewModel.skipNextUnlockSession()
+            dismissUnlockActivity()
+          },
           onIncrementRepetition = { viewModel.incrementCurrentAyahRepetition() },
           onDecrementRepetition = { viewModel.decrementCurrentAyahRepetition() },
-          onDoneClicked = {
-            viewModel.onDoneClicked {
-              dismissUnlockActivity()
-            }
+          onDoneClicked = { quality ->
+            viewModel.onDoneClicked(
+              onDismiss = { dismissUnlockActivity() },
+              quality = quality
+            )
           },
           onRepeatClicked = {
             viewModel.onRepeatClicked {
@@ -77,7 +92,7 @@ class UnlockAyahActivity : ComponentActivity() {
   private fun configureShowOnLockScreen() {
     window.addFlags(
       WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-      WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
+        WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
     )
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -109,6 +124,9 @@ class UnlockAyahActivity : ComponentActivity() {
 
   override fun onDestroy() {
     super.onDestroy()
-    viewModel.pauseAudio()
+    // Avoid interrupting audio on configuration changes (e.g., rotation)
+    if (!isChangingConfigurations) {
+      viewModel.pauseAudio()
+    }
   }
 }

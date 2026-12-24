@@ -19,5 +19,19 @@ data class UserSettingsEntity(
   val offlineAudioCacheEnabled: Boolean = true,
   val themeDimMode: Boolean = false,
   val versesCount: Int = 1, // Number of verses shown: 1 to 10, default 1
-  val verseJumpStep: Int = 1 // Progression jump stride: 1 to versesCount, default 1
+  val verseJumpStep: Int = 1, // Progression jump stride: 1 to versesCount, default 1
+  val cacheLimitMb: Int = 100, // Configurable audio cache cap (MB)
+  val recitationPauseSeconds: Int = 0, // Pause between consecutive verses (0..10s)
+  val blockRepeatCount: Int = 1, // Repeats per displayed verse block (1..10x)
+  val wordHidePercent: Int = 40, // Adjustable occlusion percentage (10..80%)
+  val dailyNewTarget: Int = 5, // Daily new verses target
+  val dailyReviewTarget: Int = 10, // Daily revision verses target
+  val quietHoursEnabled: Boolean = false,
+  val quietHoursStartMinutes: Int = 22 * 60, // 22:00
+  val quietHoursEndMinutes: Int = 6 * 60, // 06:00
+  val snoozeUntilTimestamp: Long = 0L,
+  val skipNextUnlock: Boolean = false,
+  val dailyReviewedCount: Int = 0,
+  val dailyNewCount: Int = 0,
+  val dailyStatsDate: String = ""
 )

@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">محفظ القرآن</string>
+    <string name="nav_memorize">الحفظ</string>
+    <string name="nav_quran">المصحف</string>
+    <string name="nav_progress">التقدم</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="action_done">تم</string>
+    <string name="action_repeat">تكرار</string>
+    <string name="action_snooze">تأجيل ٣٠ د</string>
+    <string name="action_skip_next">تخطي القادم</string>
+    <string name="action_edit_in_settings">تعديل في الإعدادات</string>
+    <string name="action_show_memorization_screen">إظهار شاشة الحفظ</string>
+    <string name="support_heading">Support</string>
+    <string name="support_message">Found this useful? A coffee goes a long way ☕</string>
+    <string name="support_button">Buy Me a Coffee</string>
+</resources>

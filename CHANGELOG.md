@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to **Quran Memorizer** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.5.0] - 2026-12-24
+
+### Added
+- **Separated Progress Schema & Lossless Room Migrations (v1 → v2 → v3)**: Moved mutable user progress (`ayah_progress`) and daily stats (`daily_history`) out of immutable Quran text (`ayahs`), enabled `exportSchema = true`, added database indexes, and replaced destructive fallback migrations with explicit tested migrations.
+- **Spaced Repetition (SM-2) & Difficult-Verse Bookmarks**: Added `Again / Hard / Good / Easy` quality scheduling, a dedicated **Due** revision queue and **Saved** bookmarks tab in Progress, bookmark toggles on the unlock screen and Surah reader, and daily activity history.
+- **Active Recall & Memorization Tools**: Added adjustable default and inline word-hiding percentages (`20% / 40% / 60% / 80%`), **1st Word** recall mode, **Verse Connection** (reveal next verse opening), and **Similar Verses** comparison over locally stored verses (never modifies or fabricates Quran text).
+- **Audio Pauses, Block Repeats & Atomic Caching**: Added configurable recitation pauses between verses (`0–10s`), automatic verse-block repeats (`1–10x`), atomic `.tmp` write + `fd.sync()` + rename MP3 downloads, HTTP/MIME/size/MP3-header validation, in-flight deduplication, and configurable LRU cache limits (`20–500 MB`).
+- **Daily Plans & Complete Offline Hafs Download**: Added daily new/revision targets with a compact **Daily Plan & Revision** card on Home and a cancellable **Download All 114 Hafs Surahs** (`quran-uthmani`) control in Settings. Warsh text is honestly omitted because `api.alquran.cloud` does not provide a verified Warsh text edition.
+- **Quiet Hours, Snooze, Skip & Arabic Localization**: Added overnight-safe quiet hours, 15/30/60-minute snooze, skip-next-unlock controls, Arabic string resources (`res/values-ar/strings.xml`), and backup schema v2 with full v1 backward compatibility.
+
+### Changed
+- Refactored `MemorizeUnlockScreen` and `SettingsScreen` into reusable components (`MemorizeComponents.kt`, `SettingsSections.kt`) for cleaner layout, RTL safety, and zero overlap/crowding.
+- Updated `HomeScreen` to show compact daily plan counts and active snooze/skip status with quick resume without duplicating Settings controls.
+
+### Fixed
+- Hardened `UnlockMonitorService` lifecycle, receiver registration (`RECEIVER_NOT_EXPORTED`), coroutine cleanup, concurrent trigger serialization (`Mutex`), clock-skew-safe cooldowns, and Android background-launch restrictions with notification snooze/skip actions.
+- Fixed `BootReceiver` to use `goAsync()` and respect `unlockDisplayEnabled`.
+- Prevented `QuranViewModel.onCleared()` from releasing the app-scoped singleton `QuranAudioPlayer` and prevented `UnlockAyahActivity` from pausing audio during configuration changes.
+- Fixed `selectedSurahJob` leak and ensured Surah text updates never overwrite user progress.
+
+## [1.4.0] - 2026-12-24
+
+### Added
+- Optional **Highlight Linking Words (أدوات الربط)** toggle in Settings (off by default) with a 7-color customizable palette (Red default `#EF5350`, contrast-adjusted on light surfaces) and a live RTL Uthmani preview.
+- Context-aware matching for standalone and compound Quranic linking words as well as attached `وَ` / `فَ` particles (excluding common root words and bare Waqf `لا`), preserving original Uthmani script, diacritics, and Waqf marks untouched across the unlock memorization screen (normal, occluded, and revealed states) and Surah reader.
+- JSON backup and restore support for linking-word highlighting preferences with full backward compatibility for existing v1 backups.
+- Compact read-only **Active Configuration** summary card on the Home screen with an **Edit in Settings** button.
+
+### Changed
+- Consolidated all configuration controls into the **Settings** tab (including **Audio Playback Speed** and quick **Repetition Goal** chips) to eliminate duplicate settings between Home and Settings.
+- Stacked title/description headers above the `Verses Shown Together` and `Progression Jump Step` steppers in Settings with generous value spacing so narrow screens never cramp.
+- Updated `CompactStepper` and `OptionChip` styling to use proper `-` / `+` icons and single-line non-wrapping labels.
+
+### Fixed
+- Fixed `updateCurrentAyahRepetition` so multi-verse mode updates both `currentAyah` and the matching entry in `currentAyahs` instead of leaving the repetition badge stale.
+- Fixed `setVersesCount` to clamp `verseJumpStep` optimistically in UI state to match Room persistence.
+- Disabled the decrement button in `RepetitionStepperBadge` at `0` with dimmed icon tint.
+- Disabled the Home Ayah `-` / `+` stepper buttons at Quran boundaries (Surah 1 Ayah 1 and Surah 114 Ayah 6).
+
+## [1.3.1] - 2026-12-21
+
+### Fixed
+- Excluded standalone Quranic Waqf pause marks (`مـ`, `لا`, `ج`, `صلى`, `قلى`, `ۛ`) from random word occlusion and preserved trailing marks outside blank slots.
+- Matched occluded blank slot widths to the underlying word using `rememberTextMeasurer()` to eliminate text-wrap shifts when hiding or revealing words.
+- Lowered the minimum Arabic font size from `20sp` to `10sp` across Settings, Home, unlock screen controls, and backup validation.
+- Pinned all GitHub Actions in `.github/workflows/release.yml` to verified commit SHAs.
