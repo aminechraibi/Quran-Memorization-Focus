@@ -228,7 +228,7 @@ fun DailyPlanAndRecallCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        listOf(20, 40, 60, 80).forEach { pct ->
+        listOf(20, 40, 60, 80, 100).forEach { pct ->
           OptionChip(
             label = "$pct%",
             selected = settings.wordHidePercent == pct,

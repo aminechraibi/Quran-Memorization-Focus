@@ -15,8 +15,8 @@
 - **Random Fill-in-the-Blank / Occlusion Practice**: Toggle a single button to randomly hide ~40% of Arabic words for active recall; each re-toggle shuffles a fresh set of blanks, and tapping any blank reveals that word inline while keeping Waqf pause marks visible and preventing text-wrap shifts.
 - **Optional Linking Words Highlighting (أدوات الربط)**: Opt-in highlighting of Quranic linking words and attached `وَ`/`فَ` particles (Red by default, customizable color palette, and live RTL preview in Settings) while preserving original Uthmani script and diacritics.
 - **Spaced Repetition, Bookmarks & Daily Plans**: SM-2 scheduling (`Again / Hard / Good / Easy`), **Due** revision queue, difficult-verse bookmarks, daily new/revision targets, and recent daily history stored separately from immutable Quran text with lossless Room migrations and exported schemas.
-- **Active Recall Modes**: Adjustable word-hiding percentages (`20%–80%`), **1st Word** recall mode, **Verse Connection** hints, and **Similar Verses** comparison across locally downloaded verses (never fabricates or alters Quran text).
-- **Verse-Selectable Audio Recitation**: Choose reciters (Al-Hussary, Al-Afasy, Abdul Basit), playback speed (`1.0x–3.0x`), recitation pauses (`0–10s`), automatic verse-block repeats (`1–10x`), and **Repeat 1** vs **To End** modes.
+- **Active Recall Modes**: **Hifz / Tilawa / Muraja'a** modes, adjustable word-hiding (`Off / 20%–100%` preserving Waqf marks), **1st Word** recall, **Arabic Line Spacing (`1.4x–2.6x`)**, **Verse Connection** hints, **Similar Verses** comparison, and a compact **Done (Good)** split button with `Again / Hard / Good / Easy` ratings (never fabricates or alters Quran text).
+- **Verse-Selectable Audio Recitation**: Compact single-row audio bar with expandable options sheet, reciters (Al-Husary, Mu'allim, Al-Afasy, Abdul Basit, El-Minshawi), playback speed (`0.75x–3.0x`), recitation pauses (`0–10s`), automatic verse-block repeats (`1–10x`), and **Single Verse** vs **Passage** modes.
 - **Offline-First Text & Atomic Audio Caching**: Download all 114 verified **Hafs 'an 'Asim (`quran-uthmani`)** Surahs from `api.alquran.cloud` with cancellable progress; audio downloads use atomic writes, MP3 validation, deduplication, and configurable LRU cache limits (`20–500 MB`). *Note: Warsh text is not bundled because `api.alquran.cloud` does not carry a verified Warsh text edition.*
 - **Quiet Hours, Snooze & Skip**: Overnight-safe quiet hours, 15/30/60-minute snooze, and skip-next-unlock controls accessible from Settings and the unlock screen/notification.
 - **Adaptive Themes, RTL & Localization**: Light (default), Dark, and System themes via DataStore, English and Arabic (`res/values-ar`) navigation labels, accessible 48 dp touch targets, and responsive layouts.
@@ -42,18 +42,18 @@
 
 **Linux:**
 ```bash
-sha256sum -c quran-memorizer-v1.5.0-release.apk.sha256
+sha256sum -c quran-memorizer-v1.6.1-release.apk.sha256
 ```
 
 **macOS:**
 ```bash
-shasum -a 256 -c quran-memorizer-v1.5.0-release.apk.sha256
+shasum -a 256 -c quran-memorizer-v1.6.1-release.apk.sha256
 ```
 
 **Windows (PowerShell):**
 ```powershell
-Get-FileHash .\quran-memorizer-v1.5.0-release.apk -Algorithm SHA256
-Get-Content .\quran-memorizer-v1.5.0-release.apk.sha256
+Get-FileHash .\quran-memorizer-v1.6.1-release.apk -Algorithm SHA256
+Get-Content .\quran-memorizer-v1.6.1-release.apk.sha256
 ```
 
 ## Privacy & Security

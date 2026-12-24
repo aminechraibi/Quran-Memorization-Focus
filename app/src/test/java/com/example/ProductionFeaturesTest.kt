@@ -191,15 +191,32 @@ class ProductionFeaturesTest {
     val tokens = ayahWithWaqf.textArabic.split(Regex("\\s+")).filter { it.isNotBlank() }
 
     repeat(15) { seed ->
-      val hidden = pickRandomOccludedWords(listOf(ayahWithWaqf), hideFraction = 1.0f, random = Random(seed))
-      hidden.forEach { key ->
+      val hiddenPartial = pickRandomOccludedWords(listOf(ayahWithWaqf), hideFraction = 0.8f, random = Random(seed))
+      hiddenPartial.forEach { key ->
         val idx = key.substringAfter("_").toInt()
         assertFalse(
           "Waqf mark token '${tokens[idx]}' at index $idx must never be hidden",
           isStandaloneWaqfToken(tokens[idx])
         )
       }
-      assertTrue("At least one memorizable word should remain visible", hidden.size < tokens.count { !isStandaloneWaqfToken(it) })
+      assertTrue(
+        "Partial hiding should leave at least one memorizable word visible",
+        hiddenPartial.size < tokens.count { !isStandaloneWaqfToken(it) }
+      )
+
+      val hiddenFull = pickRandomOccludedWords(listOf(ayahWithWaqf), hideFraction = 1.0f, random = Random(seed))
+      hiddenFull.forEach { key ->
+        val idx = key.substringAfter("_").toInt()
+        assertFalse(
+          "Waqf mark token '${tokens[idx]}' at index $idx must never be hidden at 100%",
+          isStandaloneWaqfToken(tokens[idx])
+        )
+      }
+      assertEquals(
+        "100% hiding must occlude all memorizable words while keeping Waqf marks visible",
+        tokens.count { !isStandaloneWaqfToken(it) },
+        hiddenFull.size
+      )
     }
   }
 

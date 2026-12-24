@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -23,39 +23,49 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Snooze
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,8 +74,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,166 +90,256 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.audio.AudioPlayerState
+import com.example.R
 import com.example.data.local.AyahEntity
+import com.example.data.preferences.ThemePreferences
+import com.example.memorization.MemorizationMode
 import com.example.memorization.ReviewQuality
 import com.example.memorization.SimilarVerseFinder
+import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.GoldDark
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.GoldPrimary
-import com.example.ui.theme.RepeatAmber
-import com.example.ui.theme.SuccessGreen
 import java.util.Locale
 
 /**
- * Islamic circular medallion with the Ayah number centered inside.
+ * Semantic, flat Material 3 colors for the memorization screen in both Light and Dark themes.
+ * Keeps one primary accent (muted gold on dark, emerald on light), reserving red for linking words
+ * and warnings only.
+ */
+@Immutable
+data class MemorizePalette(
+  val isDark: Boolean,
+  val background: Color,
+  val surface: Color,
+  val controlBg: Color,
+  val accent: Color,
+  val accentSubtle: Color,
+  val onAccent: Color,
+  val textPrimary: Color,
+  val textSecondary: Color,
+  val quranText: Color,
+  val divider: Color,
+  val waqfColor: Color,
+  val doneContainer: Color
+)
+
+@Composable
+fun rememberMemorizePalette(): MemorizePalette {
+  val scheme = MaterialTheme.colorScheme
+  val isDark = scheme.background.luminance() < 0.5f
+  return remember(scheme, isDark) {
+    if (isDark) {
+      MemorizePalette(
+        isDark = true,
+        background = Color(0xFF061A13),
+        surface = Color(0xFF0B241B),
+        controlBg = Color(0xFF102C22),
+        accent = GoldLight,
+        accentSubtle = GoldPrimary.copy(alpha = 0.16f),
+        onAccent = Color(0xFF281800),
+        textPrimary = Color(0xFFF3F6F4),
+        textSecondary = Color(0xFFA6BFB4),
+        quranText = Color(0xFFFFF8EA),
+        divider = Color.White.copy(alpha = 0.12f),
+        waqfColor = GoldLight,
+        doneContainer = Color(0xFF1F7A48)
+      )
+    } else {
+      MemorizePalette(
+        isDark = false,
+        background = scheme.background,
+        surface = scheme.surface,
+        controlBg = scheme.surfaceVariant,
+        accent = EmeraldPrimary,
+        accentSubtle = EmeraldPrimary.copy(alpha = 0.12f),
+        onAccent = Color.White,
+        textPrimary = scheme.onBackground,
+        textSecondary = scheme.onSurfaceVariant,
+        quranText = Color(0xFF12201B),
+        divider = scheme.outlineVariant.copy(alpha = 0.6f),
+        waqfColor = GoldDark,
+        doneContainer = Color(0xFF1B6E41)
+      )
+    }
+  }
+}
+
+/**
+ * Flat circular medallion with the Ayah number centered inside.
  */
 @Composable
 fun AyahNumberCircle(
   number: Int,
   modifier: Modifier = Modifier,
-  size: Dp = 36.dp
+  size: Dp = 32.dp,
+  ringColor: Color = GoldPrimary,
+  fillColor: Color = EmeraldDark,
+  textColor: Color = GoldLight
 ) {
   Box(
     modifier = modifier
       .size(size)
       .clip(CircleShape)
-      .background(Color(0xFF14382B))
-      .border(1.6.dp, GoldPrimary, CircleShape),
+      .background(fillColor)
+      .border(1.4.dp, ringColor, CircleShape),
     contentAlignment = Alignment.Center
   ) {
-    Box(
-      modifier = Modifier
-        .size((size.value * 0.78f).dp)
-        .border(0.9.dp, GoldLight.copy(alpha = 0.7f), CircleShape),
-      contentAlignment = Alignment.Center
-    ) {
-      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Text(
-          text = "$number",
-          color = GoldLight,
-          fontSize = (size.value * 0.40f).sp,
-          fontWeight = FontWeight.Bold,
-          textAlign = TextAlign.Center
-        )
-      }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+      Text(
+        text = "$number",
+        color = textColor,
+        fontSize = (size.value * 0.42f).sp,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+        maxLines = 1
+      )
     }
   }
 }
 
+/**
+ * Minimal top header: Surah + range on one line, tappable Repetitions: x/y below,
+ * Bookmark icon, Overflow menu, and Close button (no redundant Back arrow).
+ */
 @Composable
-fun TopUnlockBar(
-  ayah: AyahEntity?,
-  isTestMode: Boolean,
-  fontSize: Int,
+fun MemorizeHeader(
+  passageTitle: String,
+  repetitionCount: Int,
+  repetitionGoal: Int,
   isBookmarked: Boolean,
-  onFontSizeChanged: (Int) -> Unit,
+  showTranslation: Boolean,
+  showTransliteration: Boolean,
+  palette: MemorizePalette,
+  onRepetitionClicked: () -> Unit,
   onToggleBookmark: () -> Unit,
+  onOpenDisplayOptions: () -> Unit,
+  onToggleTranslation: () -> Unit,
+  onToggleTransliteration: () -> Unit,
   onOpenSnoozeSkip: () -> Unit,
+  onOpenExercises: () -> Unit,
+  onOpenSettings: (() -> Unit)?,
   onClose: () -> Unit
 ) {
+  var menuExpanded by remember { mutableStateOf(false) }
+
   Row(
     modifier = Modifier
       .fillMaxWidth()
-      .padding(vertical = 2.dp),
+      .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier.weight(1f)
+    Column(
+      modifier = Modifier
+        .weight(1f)
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(8.dp))
+        .clickable(onClick = onRepetitionClicked)
+        .padding(vertical = 4.dp)
+        .testTag("header_repetition_trigger")
     ) {
-      Box(
-        modifier = Modifier
-          .size(32.dp)
-          .clip(CircleShape)
-          .background(GoldPrimary.copy(alpha = 0.2f)),
-        contentAlignment = Alignment.Center
-      ) {
-        Text(
-          text = ayah?.surahNameArabic?.take(2) ?: "قر",
-          color = GoldLight,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Bold
-        )
-      }
-      Spacer(modifier = Modifier.width(6.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = if (isTestMode) "Test Unlock Mode" else "Unlock Memorization",
-          color = Color.White,
-          fontSize = 13.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-        Text(
-          text = ayah?.let { "${it.surahNameEnglish} : ${it.ayahNumberInSurah}" } ?: "Loading...",
-          color = GoldLight,
-          fontSize = 11.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-      }
+      Text(
+        text = passageTitle,
+        color = palette.textPrimary,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+      Text(
+        text = "Repetitions: $repetitionCount/$repetitionGoal",
+        color = palette.textSecondary,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
       IconButton(
         onClick = onToggleBookmark,
-        modifier = Modifier.testTag("bookmark_ayah_button")
+        modifier = Modifier
+          .semantics { selected = isBookmarked }
+          .testTag("bookmark_ayah_button")
       ) {
         Icon(
           imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-          contentDescription = if (isBookmarked) "Remove difficult verse bookmark" else "Bookmark as difficult verse",
-          tint = if (isBookmarked) GoldLight else Color.White.copy(alpha = 0.8f),
-          modifier = Modifier.size(20.dp)
+          contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark passage",
+          tint = if (isBookmarked) palette.accent else palette.textPrimary,
+          modifier = Modifier.size(22.dp)
         )
       }
 
-      IconButton(
-        onClick = onOpenSnoozeSkip,
-        modifier = Modifier.testTag("snooze_skip_button")
-      ) {
-        Icon(
-          imageVector = Icons.Default.Snooze,
-          contentDescription = "Snooze or skip session",
-          tint = Color.White.copy(alpha = 0.85f),
-          modifier = Modifier.size(20.dp)
-        )
-      }
-
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-          .clip(RoundedCornerShape(10.dp))
-          .background(Color.White.copy(alpha = 0.1f))
-          .border(0.8.dp, GoldPrimary.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-      ) {
-        Box(
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clickable { onFontSizeChanged((fontSize - 2).coerceAtLeast(10)) }
-            .padding(horizontal = 4.dp, vertical = 4.dp)
-            .testTag("decrease_font_size_button"),
-          contentAlignment = Alignment.Center
+      Box {
+        IconButton(
+          onClick = { menuExpanded = true },
+          modifier = Modifier.testTag("overflow_menu_button")
         ) {
-          Text("A-", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+          Icon(
+            imageVector = Icons.Default.MoreVert,
+            contentDescription = "More options",
+            tint = palette.textPrimary,
+            modifier = Modifier.size(22.dp)
+          )
         }
-        Text(
-          text = "$fontSize",
-          color = Color.White,
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Medium
-        )
-        Box(
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clickable { onFontSizeChanged((fontSize + 2).coerceAtMost(48)) }
-            .padding(horizontal = 4.dp, vertical = 4.dp)
-            .testTag("increase_font_size_button"),
-          contentAlignment = Alignment.Center
+        DropdownMenu(
+          expanded = menuExpanded,
+          onDismissRequest = { menuExpanded = false }
         ) {
-          Text("A+", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+          DropdownMenuItem(
+            text = { Text("Font & Line Spacing") },
+            leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
+            onClick = {
+              menuExpanded = false
+              onOpenDisplayOptions()
+            }
+          )
+          DropdownMenuItem(
+            text = { Text(if (showTranslation) "Hide Translation" else "Show Translation") },
+            leadingIcon = { Icon(Icons.Default.Translate, contentDescription = null) },
+            onClick = {
+              menuExpanded = false
+              onToggleTranslation()
+            }
+          )
+          DropdownMenuItem(
+            text = { Text(if (showTransliteration) "Hide Transliteration" else "Show Transliteration") },
+            leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+            onClick = {
+              menuExpanded = false
+              onToggleTransliteration()
+            }
+          )
+          DropdownMenuItem(
+            text = { Text("Connection & Similar Verses") },
+            leadingIcon = { Icon(Icons.Default.CompareArrows, contentDescription = null) },
+            onClick = {
+              menuExpanded = false
+              onOpenExercises()
+            }
+          )
+          DropdownMenuItem(
+            text = { Text("Snooze / Skip Session") },
+            leadingIcon = { Icon(Icons.Default.Snooze, contentDescription = null) },
+            onClick = {
+              menuExpanded = false
+              onOpenSnoozeSkip()
+            }
+          )
+          if (onOpenSettings != null) {
+            HorizontalDivider()
+            DropdownMenuItem(
+              text = { Text("Display Settings") },
+              leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+              onClick = {
+                menuExpanded = false
+                onOpenSettings()
+              }
+            )
+          }
         }
       }
 
@@ -241,446 +347,700 @@ fun TopUnlockBar(
         onClick = onClose,
         modifier = Modifier.testTag("close_unlock_screen_button")
       ) {
-        Box(
-          modifier = Modifier
-            .size(32.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.1f)),
-          contentAlignment = Alignment.Center
-        ) {
-          Icon(
-            imageVector = Icons.Default.Close,
-            contentDescription = "Close",
-            tint = Color.White,
-            modifier = Modifier.size(18.dp)
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-fun RepetitionStepperBadge(
-  currentCount: Int,
-  goal: Int,
-  onIncrement: () -> Unit,
-  onDecrement: () -> Unit
-) {
-  val isGoalReached = currentCount >= goal
-  Row(
-    modifier = Modifier
-      .clip(RoundedCornerShape(14.dp))
-      .background(if (isGoalReached) SuccessGreen.copy(alpha = 0.2f) else RepeatAmber.copy(alpha = 0.2f))
-      .border(
-        1.dp,
-        if (isGoalReached) SuccessGreen else RepeatAmber.copy(alpha = 0.6f),
-        RoundedCornerShape(14.dp)
-      )
-      .padding(horizontal = 6.dp, vertical = 2.dp),
-    verticalAlignment = Alignment.CenterVertically
-  ) {
-    Icon(
-      imageVector = if (isGoalReached) Icons.Default.CheckCircle else Icons.Default.Repeat,
-      contentDescription = null,
-      tint = if (isGoalReached) Color(0xFF66BB6A) else Color(0xFFFFB74D),
-      modifier = Modifier.size(13.dp)
-    )
-    val canDecrement = currentCount > 0
-    Box(
-      modifier = Modifier
-        .minimumInteractiveComponentSize()
-        .clickable(enabled = canDecrement, onClick = onDecrement)
-        .padding(4.dp)
-        .testTag("decrement_repetition_button"),
-      contentAlignment = Alignment.Center
-    ) {
-      Icon(
-        imageVector = Icons.Default.Remove,
-        contentDescription = "Decrease repetition",
-        tint = if (canDecrement) Color.White else Color.White.copy(alpha = 0.35f),
-        modifier = Modifier.size(14.dp)
-      )
-    }
-    Text(
-      text = "$currentCount/$goal",
-      color = if (isGoalReached) Color(0xFFC8E6C9) else Color(0xFFFFE0B2),
-      fontSize = 11.sp,
-      fontWeight = FontWeight.Bold,
-      maxLines = 1
-    )
-    Box(
-      modifier = Modifier
-        .minimumInteractiveComponentSize()
-        .clickable(onClick = onIncrement)
-        .padding(4.dp),
-      contentAlignment = Alignment.Center
-    ) {
-      Icon(
-        imageVector = Icons.Default.Add,
-        contentDescription = "Increase repetition",
-        tint = Color.White,
-        modifier = Modifier.size(14.dp)
-      )
-    }
-  }
-}
-
-private fun reciterDisplayName(code: String): String = when {
-  code.startsWith("Husary_Muallim") -> "Al-Hussary (Mu'allim)"
-  code.startsWith("Husary") -> "Al-Hussary"
-  code.startsWith("Alafasy") -> "Al-Afasy"
-  code.startsWith("Abdul_Basit") -> "Abdul Basit"
-  code.startsWith("Minshawy") -> "El-Minshawi"
-  else -> "Al-Hussary"
-}
-
-@Composable
-fun AudioPlayerSection(
-  ayahs: List<AyahEntity>,
-  audioState: AudioPlayerState,
-  reciterCode: String,
-  onToggleAudio: () -> Unit,
-  onSelectStartVerse: (Int) -> Unit,
-  onToggleRepeatSingleVerse: () -> Unit,
-  onReplayAudio: () -> Unit,
-  onSeekAudio: (Long) -> Unit,
-  onCycleSpeed: () -> Unit
-) {
-  Card(
-    modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(16.dp),
-    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F261E)),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = reciterDisplayName(reciterCode),
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-          val selectedAyahLabel = ayahs.getOrNull(audioState.selectedStartIndex)
-            ?.let { "Ayah ${it.ayahNumberInSurah}" } ?: ""
-          val modeLabel = buildString {
-            append(if (audioState.repeatSingleVerse) "Repeat 1" else "To end")
-            if (audioState.blockRepeatCount > 1) {
-              append(" • Loop ${audioState.currentBlockIteration}/${audioState.blockRepeatCount}")
-            }
-            if (audioState.pauseBetweenVersesSeconds > 0) {
-              append(" • ${audioState.pauseBetweenVersesSeconds}s pause")
-            }
-          }
-          Text(
-            text = when {
-              audioState.isPausingBetweenVerses -> "Recitation pause (${audioState.pauseBetweenVersesSeconds}s)..."
-              audioState.isPlaying -> "Playing Ayah ${audioState.activeAyah} • $modeLabel"
-              selectedAyahLabel.isNotEmpty() && ayahs.size > 1 -> "Start: $selectedAyahLabel • $modeLabel"
-              else -> modeLabel
-            },
-            color = if (audioState.isPausingBetweenVerses) GoldLight else Color.White.copy(alpha = 0.65f),
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Surface(
-            onClick = onCycleSpeed,
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .testTag("audio_speed_chip"),
-            shape = RoundedCornerShape(10.dp),
-            color = Color(0xFF1E4637),
-            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f))
-          ) {
-            Text(
-              text = formatSpeedLabel(audioState.playbackSpeed),
-              color = GoldLight,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-            )
-          }
-
-          IconButton(
-            onClick = onReplayAudio,
-            modifier = Modifier.testTag("audio_replay_button")
-          ) {
-            Icon(
-              imageVector = Icons.Default.Refresh,
-              contentDescription = "Replay Audio",
-              tint = GoldLight,
-              modifier = Modifier.size(18.dp)
-            )
-          }
-
-          IconButton(
-            onClick = onToggleAudio,
-            modifier = Modifier.testTag("audio_play_pause_button")
-          ) {
-            Box(
-              modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(GoldPrimary),
-              contentAlignment = Alignment.Center
-            ) {
-              if (audioState.isLoading) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(18.dp),
-                  color = Color(0xFF281800),
-                  strokeWidth = 2.dp
-                )
-              } else {
-                Icon(
-                  imageVector = if (audioState.isPlaying || audioState.isPausingBetweenVerses) Icons.Default.Pause else Icons.Default.PlayArrow,
-                  contentDescription = if (audioState.isPlaying) "Pause" else "Play",
-                  tint = Color(0xFF281800),
-                  modifier = Modifier.size(20.dp)
-                )
-              }
-            }
-          }
-        }
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        if (ayahs.size > 1) {
-          Row(
-            modifier = Modifier
-              .weight(1f)
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Text(
-              text = "From:",
-              color = Color.White.copy(alpha = 0.65f),
-              fontSize = 11.sp,
-              maxLines = 1
-            )
-            val sameSurah = ayahs.all { it.surahNumber == ayahs.first().surahNumber }
-            ayahs.forEachIndexed { idx, item ->
-              val isSelected = idx == audioState.selectedStartIndex.coerceIn(0, ayahs.lastIndex)
-              val label = if (sameSurah) "v${item.ayahNumberInSurah}" else "${item.surahNumber}:${item.ayahNumberInSurah}"
-              Surface(
-                onClick = { onSelectStartVerse(idx) },
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .testTag("audio_verse_chip_$idx"),
-                shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) GoldPrimary else Color(0xFF17352B),
-                border = BorderStroke(
-                  1.dp,
-                  if (isSelected) GoldLight else Color.White.copy(alpha = 0.16f)
-                )
-              ) {
-                Text(
-                  text = label,
-                  color = if (isSelected) Color(0xFF281800) else Color(0xFFD4E6DF),
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  softWrap = false,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-              }
-            }
-          }
-          Spacer(modifier = Modifier.width(8.dp))
-        }
-
-        Surface(
-          onClick = onToggleRepeatSingleVerse,
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag("audio_repeat_mode_button"),
-          shape = RoundedCornerShape(10.dp),
-          color = if (audioState.repeatSingleVerse) RepeatAmber.copy(alpha = 0.28f) else Color(0xFF17352B),
-          border = BorderStroke(
-            1.dp,
-            if (audioState.repeatSingleVerse) Color(0xFFFFB74D) else EmeraldPrimary
-          )
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Icon(
-              imageVector = if (audioState.repeatSingleVerse) Icons.Default.RepeatOne else Icons.AutoMirrored.Filled.PlaylistPlay,
-              contentDescription = if (audioState.repeatSingleVerse) "Repeat this verse" else "Continue until end",
-              tint = if (audioState.repeatSingleVerse) Color(0xFFFFB74D) else Color(0xFFA7E3C9),
-              modifier = Modifier.size(15.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-              text = if (audioState.repeatSingleVerse) "Repeat 1" else "To End",
-              color = if (audioState.repeatSingleVerse) Color(0xFFFFE0B2) else Color(0xFFD4F3E7),
-              fontSize = 11.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              softWrap = false
-            )
-          }
-        }
-      }
-
-      if (audioState.durationMs > 0) {
-        Column {
-          Slider(
-            value = audioState.currentPositionMs.toFloat().coerceIn(0f, audioState.durationMs.toFloat()),
-            onValueChange = { onSeekAudio(it.toLong()) },
-            valueRange = 0f..audioState.durationMs.toFloat(),
-            colors = SliderDefaults.colors(
-              thumbColor = GoldLight,
-              activeTrackColor = GoldPrimary,
-              inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-            ),
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(26.dp)
-              .testTag("audio_seek_slider")
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-          ) {
-            Text(
-              text = formatAudioTime(audioState.currentPositionMs),
-              color = Color.White.copy(alpha = 0.6f),
-              fontSize = 10.sp
-            )
-            Text(
-              text = formatAudioTime(audioState.durationMs),
-              color = Color.White.copy(alpha = 0.6f),
-              fontSize = 10.sp
-            )
-          }
-        }
-      }
-
-      AnimatedVisibility(visible = audioState.errorMessage != null) {
-        Text(
-          text = audioState.errorMessage ?: "",
-          color = Color(0xFFFF8A80),
-          fontSize = 10.sp
+        Icon(
+          imageVector = Icons.Default.Close,
+          contentDescription = "Close unlock session",
+          tint = palette.textPrimary,
+          modifier = Modifier.size(22.dp)
         )
       }
     }
   }
 }
 
+/**
+ * Single compact horizontal memorization toolbar:
+ * Mode dropdown | Hide dropdown | First Word toggle | Linking words icon toggle.
+ */
 @Composable
-fun BottomActionButtons(
-  selectedQuality: ReviewQuality,
-  onSelectQuality: (ReviewQuality) -> Unit,
-  onDoneClicked: (ReviewQuality) -> Unit,
-  onRepeatClicked: () -> Unit
+fun MemorizationToolbar(
+  mode: MemorizationMode,
+  isOcclusionActive: Boolean,
+  wordHidePercent: Int,
+  isFirstWordMode: Boolean,
+  highlightLinkingWords: Boolean,
+  palette: MemorizePalette,
+  onSelectMode: (MemorizationMode) -> Unit,
+  onDisableHiding: () -> Unit,
+  onSelectHidePercent: (Int) -> Unit,
+  onShuffleExercise: () -> Unit,
+  onToggleFirstWord: () -> Unit,
+  onToggleLinkingWords: () -> Unit
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    // Compact SM-2 recall quality selector row
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-      ReviewQuality.entries.forEach { quality ->
-        val isSelected = selectedQuality == quality
-        val accent = when (quality) {
-          ReviewQuality.AGAIN -> Color(0xFFE57373)
-          ReviewQuality.HARD -> Color(0xFFFFB74D)
-          ReviewQuality.GOOD -> Color(0xFF66BB6A)
-          ReviewQuality.EASY -> GoldLight
-        }
-        Surface(
-          onClick = { onSelectQuality(quality) },
-          modifier = Modifier
-            .weight(1f)
-            .minimumInteractiveComponentSize()
-            .testTag("quality_chip_${quality.name.lowercase()}"),
-          shape = RoundedCornerShape(10.dp),
-          color = if (isSelected) accent.copy(alpha = 0.24f) else Color(0xFF102820),
-          border = BorderStroke(
-            1.dp,
-            if (isSelected) accent else Color.White.copy(alpha = 0.14f)
-          )
+  var modeExpanded by remember { mutableStateOf(false) }
+  var hideExpanded by remember { mutableStateOf(false) }
+  val isTilawa = mode == MemorizationMode.TILAWA
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .horizontalScroll(rememberScrollState())
+      .padding(horizontal = 16.dp, vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp)
+  ) {
+    // 1. Mode dropdown
+    Box {
+      Surface(
+        onClick = { modeExpanded = true },
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .testTag("mode_dropdown_button"),
+        shape = RoundedCornerShape(10.dp),
+        color = palette.accentSubtle,
+        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.7f))
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
-          ) {
-            Text(
-              text = quality.label,
-              color = if (isSelected) accent else Color.White.copy(alpha = 0.72f),
-              fontSize = 11.sp,
-              fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-              maxLines = 1,
-              softWrap = false
-            )
-          }
+          Icon(
+            imageVector = when (mode) {
+              MemorizationMode.HIFZ -> Icons.Default.School
+              MemorizationMode.TILAWA -> Icons.AutoMirrored.Filled.MenuBook
+              MemorizationMode.MURAJAA -> Icons.Default.Refresh
+            },
+            contentDescription = null,
+            tint = palette.accent,
+            modifier = Modifier.size(16.dp)
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = when (mode) {
+              MemorizationMode.HIFZ -> stringResource(R.string.mode_hifz)
+              MemorizationMode.TILAWA -> stringResource(R.string.mode_tilawa)
+              MemorizationMode.MURAJAA -> stringResource(R.string.mode_murajaa)
+            },
+            color = palette.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false
+          )
+          Spacer(modifier = Modifier.width(2.dp))
+          Icon(
+            imageVector = Icons.Default.KeyboardArrowDown,
+            contentDescription = "Select mode",
+            tint = palette.accent,
+            modifier = Modifier.size(16.dp)
+          )
+        }
+      }
+
+      DropdownMenu(
+        expanded = modeExpanded,
+        onDismissRequest = { modeExpanded = false }
+      ) {
+        MemorizationMode.entries.forEach { option ->
+          DropdownMenuItem(
+            text = {
+              Column {
+                Text(option.label, fontWeight = if (option == mode) FontWeight.Bold else FontWeight.Normal)
+                Text(option.subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            },
+            trailingIcon = if (option == mode) {
+              { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+            } else null,
+            onClick = {
+              modeExpanded = false
+              onSelectMode(option)
+            }
+          )
         }
       }
     }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-      Button(
-        onClick = onRepeatClicked,
+    VerticalDivider(
+      modifier = Modifier.height(22.dp),
+      thickness = 1.dp,
+      color = palette.divider
+    )
+
+    // 2. Hide dropdown (disabled in Tilawa reading mode)
+    Box {
+      val hideActive = !isTilawa && isOcclusionActive && !isFirstWordMode
+      val hideLabel = when {
+        isTilawa -> stringResource(R.string.toolbar_hide_off)
+        hideActive -> "Hide $wordHidePercent%"
+        else -> "Hide $wordHidePercent%"
+      }
+      Surface(
+        onClick = { if (!isTilawa) hideExpanded = true },
+        enabled = !isTilawa,
         modifier = Modifier
-          .weight(1f)
-          .height(48.dp)
-          .testTag("repeat_ayah_button"),
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(
-          containerColor = Color(0xFF332008),
-          contentColor = Color(0xFFFFB74D)
-        ),
-        border = BorderStroke(1.5.dp, Color(0xFFE65100))
+          .minimumInteractiveComponentSize()
+          .semantics { selected = hideActive }
+          .testTag("hide_dropdown_button"),
+        shape = RoundedCornerShape(10.dp),
+        color = if (hideActive) palette.accentSubtle else palette.controlBg,
+        border = BorderStroke(
+          1.dp,
+          when {
+            isTilawa -> palette.divider
+            hideActive -> palette.accent.copy(alpha = 0.7f)
+            else -> palette.divider
+          }
+        )
       ) {
-        Icon(Icons.Default.Repeat, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text("Repeat", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Icon(
+            imageVector = if (hideActive) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+            contentDescription = null,
+            tint = when {
+              isTilawa -> palette.textSecondary.copy(alpha = 0.45f)
+              hideActive -> palette.accent
+              else -> palette.textPrimary
+            },
+            modifier = Modifier.size(16.dp)
+          )
+          Spacer(modifier = Modifier.width(5.dp))
+          Text(
+            text = hideLabel,
+            color = when {
+              isTilawa -> palette.textSecondary.copy(alpha = 0.45f)
+              hideActive -> palette.accent
+              else -> palette.textPrimary
+            },
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
+          )
+          Icon(
+            imageVector = Icons.Default.KeyboardArrowDown,
+            contentDescription = "Word hiding options",
+            tint = if (isTilawa) palette.textSecondary.copy(alpha = 0.45f) else palette.textSecondary,
+            modifier = Modifier.size(16.dp)
+          )
+        }
       }
 
+      DropdownMenu(
+        expanded = hideExpanded,
+        onDismissRequest = { hideExpanded = false }
+      ) {
+        DropdownMenuItem(
+          text = { Text("Show All Words (Off)") },
+          trailingIcon = if (!isOcclusionActive) {
+            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+          } else null,
+          onClick = {
+            hideExpanded = false
+            onDisableHiding()
+          }
+        )
+        HorizontalDivider()
+        listOf(20, 40, 60, 80, 100).forEach { pct ->
+          val selectedPct = isOcclusionActive && !isFirstWordMode && wordHidePercent == pct
+          DropdownMenuItem(
+            text = { Text("Hide $pct%") },
+            trailingIcon = if (selectedPct) {
+              { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+            } else null,
+            onClick = {
+              hideExpanded = false
+              onSelectHidePercent(pct)
+            }
+          )
+        }
+        if (isOcclusionActive && !isFirstWordMode) {
+          HorizontalDivider()
+          DropdownMenuItem(
+            text = { Text("New Random Exercise") },
+            leadingIcon = { Icon(Icons.Default.Shuffle, contentDescription = null) },
+            onClick = {
+              hideExpanded = false
+              onShuffleExercise()
+            }
+          )
+        }
+      }
+    }
+
+    // 3. First Word toggle button (disabled in Tilawa reading mode)
+    val firstWordActive = !isTilawa && isFirstWordMode
+    Surface(
+      onClick = { if (!isTilawa) onToggleFirstWord() },
+      enabled = !isTilawa,
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .semantics { selected = firstWordActive }
+        .testTag("first_word_recall_button"),
+      shape = RoundedCornerShape(10.dp),
+      color = if (firstWordActive) palette.accentSubtle else palette.controlBg,
+      border = BorderStroke(
+        1.dp,
+        when {
+          isTilawa -> palette.divider
+          firstWordActive -> palette.accent.copy(alpha = 0.7f)
+          else -> palette.divider
+        }
+      )
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Icon(
+          imageVector = Icons.Default.FormatListNumbered,
+          contentDescription = "First-word hints",
+          tint = when {
+            isTilawa -> palette.textSecondary.copy(alpha = 0.45f)
+            firstWordActive -> palette.accent
+            else -> palette.textPrimary
+          },
+          modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+          text = stringResource(R.string.toolbar_first_word),
+          color = when {
+            isTilawa -> palette.textSecondary.copy(alpha = 0.45f)
+            firstWordActive -> palette.accent
+            else -> palette.textPrimary
+          },
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Medium,
+          maxLines = 1,
+          softWrap = false
+        )
+      }
+    }
+
+    // 4. Linking words toggle icon
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .size(38.dp)
+        .clip(CircleShape)
+        .background(if (highlightLinkingWords) palette.accentSubtle else palette.controlBg)
+        .border(
+          1.dp,
+          if (highlightLinkingWords) palette.accent.copy(alpha = 0.8f) else palette.divider,
+          CircleShape
+        )
+        .clickable(role = Role.Switch, onClick = onToggleLinkingWords)
+        .semantics {
+          contentDescription = if (highlightLinkingWords) "Disable linking words highlight" else "Enable linking words highlight"
+          selected = highlightLinkingWords
+        }
+        .testTag("linking_words_toggle_button")
+    ) {
+      Icon(
+        imageVector = Icons.Default.Link,
+        contentDescription = null,
+        tint = if (highlightLinkingWords) palette.accent else palette.textSecondary,
+        modifier = Modifier.size(19.dp)
+      )
+    }
+  }
+}
+
+/**
+ * Navigation row placed below the reading area and outside the Quran text.
+ */
+@Composable
+fun VerseNavigationRow(
+  centerLabel: String,
+  palette: MemorizePalette,
+  onPrevious: () -> Unit,
+  onNext: () -> Unit
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 12.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    TextButton(
+      onClick = onPrevious,
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .testTag("nav_previous_button"),
+      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+        contentDescription = null,
+        tint = palette.accent,
+        modifier = Modifier.size(20.dp)
+      )
+      Text(
+        text = stringResource(R.string.action_previous),
+        color = palette.accent,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        softWrap = false
+      )
+    }
+
+    Text(
+      text = centerLabel,
+      color = palette.textSecondary,
+      fontSize = 12.sp,
+      fontWeight = FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+    )
+
+    TextButton(
+      onClick = onNext,
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .testTag("nav_next_button"),
+      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+      Text(
+        text = stringResource(R.string.action_next),
+        color = palette.accent,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        softWrap = false
+      )
+      Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = palette.accent,
+        modifier = Modifier.size(20.dp)
+      )
+    }
+  }
+}
+
+/**
+ * Fixed bottom actions: Repeat button + Done (Good) split button.
+ * In Tilawa mode, provides a Finish Reading button that does NOT alter memorization progress.
+ */
+@Composable
+fun MemorizeBottomActions(
+  mode: MemorizationMode,
+  selectedQuality: ReviewQuality,
+  isSubmitting: Boolean,
+  palette: MemorizePalette,
+  onSelectQuality: (ReviewQuality) -> Unit,
+  onRepeatClicked: () -> Unit,
+  onDoneClicked: (ReviewQuality) -> Unit
+) {
+  var qualityMenuExpanded by remember { mutableStateOf(false) }
+  val isTilawa = mode == MemorizationMode.TILAWA
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 4.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    // Repeat exercise (or Restart in Tilawa)
+    OutlinedButton(
+      onClick = onRepeatClicked,
+      enabled = !isSubmitting,
+      modifier = Modifier
+        .weight(1f)
+        .height(50.dp)
+        .testTag("repeat_ayah_button"),
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.2.dp, palette.accent.copy(alpha = 0.75f)),
+      colors = ButtonDefaults.outlinedButtonColors(
+        containerColor = palette.controlBg,
+        contentColor = palette.accent
+      ),
+      contentPadding = PaddingValues(horizontal = 10.dp)
+    ) {
+      Icon(
+        imageVector = Icons.Default.Repeat,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp)
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = if (isTilawa) stringResource(R.string.action_restart) else stringResource(R.string.action_repeat),
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis
+      )
+    }
+
+    if (isTilawa) {
+      // Tilawa: neutral completion that leaves memorization progress untouched
       Button(
-        onClick = { onDoneClicked(selectedQuality) },
+        onClick = { if (!isSubmitting) onDoneClicked(ReviewQuality.GOOD) },
+        enabled = !isSubmitting,
         modifier = Modifier
-          .weight(1f)
-          .height(48.dp)
+          .weight(1.25f)
+          .height(50.dp)
           .testTag("done_ayah_button"),
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
-          containerColor = EmeraldPrimary,
+          containerColor = palette.doneContainer,
           contentColor = Color.White
-        )
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp)
       ) {
-        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(6.dp))
-        Text("Done (${selectedQuality.label})", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+        Text(
+          text = stringResource(R.string.action_finish_reading),
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 14.sp,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
+    } else {
+      // Hifz / Muraja'a: single Done split button with inline difficulty dropdown
+      Box(modifier = Modifier.weight(1.25f)) {
+        Surface(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp),
+          shape = RoundedCornerShape(14.dp),
+          color = palette.doneContainer
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Row(
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clickable(enabled = !isSubmitting) {
+                  onDoneClicked(selectedQuality)
+                }
+                .padding(start = 12.dp, end = 6.dp)
+                .testTag("done_ayah_button"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center
+            ) {
+              Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(modifier = Modifier.width(5.dp))
+              Text(
+                text = "Done (${selectedQuality.label})",
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
+
+            VerticalDivider(
+              modifier = Modifier.height(26.dp),
+              thickness = 1.dp,
+              color = Color.White.copy(alpha = 0.28f)
+            )
+
+            Box(
+              modifier = Modifier
+                .width(48.dp)
+                .fillMaxHeight()
+                .clickable(enabled = !isSubmitting) { qualityMenuExpanded = true }
+                .semantics { contentDescription = "Select recall difficulty" }
+                .testTag("done_quality_dropdown_button"),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+              )
+            }
+          }
+        }
+
+        DropdownMenu(
+          expanded = qualityMenuExpanded,
+          onDismissRequest = { qualityMenuExpanded = false }
+        ) {
+          ReviewQuality.entries.forEach { quality ->
+            val hint = when (quality) {
+              ReviewQuality.AGAIN -> "Keep in review queue"
+              ReviewQuality.HARD -> "Short review interval"
+              ReviewQuality.GOOD -> "Standard schedule"
+              ReviewQuality.EASY -> "Longer review interval"
+            }
+            DropdownMenuItem(
+              text = {
+                Column {
+                  Text(quality.label, fontWeight = if (quality == selectedQuality) FontWeight.Bold else FontWeight.Normal)
+                  Text(hint, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+              },
+              trailingIcon = if (quality == selectedQuality) {
+                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+              } else null,
+              onClick = {
+                qualityMenuExpanded = false
+                onSelectQuality(quality)
+              },
+              modifier = Modifier.testTag("quality_option_${quality.name.lowercase()}")
+            )
+          }
+        }
       }
     }
   }
+}
+
+@Composable
+fun RepetitionAdjustDialog(
+  currentCount: Int,
+  goal: Int,
+  onSetCount: (Int) -> Unit,
+  onSetGoal: (Int) -> Unit,
+  onDismiss: () -> Unit
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Repetitions & Goal", fontWeight = FontWeight.Bold) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column {
+            Text("Completed", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("Exercise repetitions", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          CompactStepper(
+            valueText = "$currentCount",
+            onDecrement = { onSetCount((currentCount - 1).coerceAtLeast(0)) },
+            onIncrement = { onSetCount(currentCount + 1) },
+            decrementEnabled = currentCount > 0
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column {
+            Text("Goal", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("Target per passage (1–50)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          CompactStepper(
+            valueText = "$goal",
+            onDecrement = { onSetGoal((goal - 1).coerceAtLeast(1)) },
+            onIncrement = { onSetGoal((goal + 1).coerceAtMost(50)) },
+            decrementEnabled = goal > 1,
+            incrementEnabled = goal < 50
+          )
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text("Done") }
+    }
+  )
+}
+
+@Composable
+fun DisplayOptionsDialog(
+  fontSizeSp: Int,
+  lineSpacing: Float,
+  showTranslation: Boolean,
+  showTransliteration: Boolean,
+  onFontSizeChanged: (Int) -> Unit,
+  onLineSpacingChanged: (Float) -> Unit,
+  onShowTranslationChanged: (Boolean) -> Unit,
+  onShowTransliterationChanged: (Boolean) -> Unit,
+  onDismiss: () -> Unit
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Display Options", fontWeight = FontWeight.Bold) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+          Text("Font Size", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+          Text("${fontSizeSp}sp", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+          value = fontSizeSp.toFloat().coerceIn(10f, 48f),
+          onValueChange = { onFontSizeChanged(it.toInt()) },
+          valueRange = 10f..48f,
+          colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary
+          ),
+          modifier = Modifier.testTag("display_font_size_slider")
+        )
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+          Text("Line Spacing", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+          Text(String.format(Locale.US, "%.2fx", lineSpacing), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+          value = lineSpacing.coerceIn(
+            ThemePreferences.MIN_ARABIC_LINE_SPACING,
+            ThemePreferences.MAX_ARABIC_LINE_SPACING
+          ),
+          onValueChange = { onLineSpacingChanged(it) },
+          valueRange = ThemePreferences.MIN_ARABIC_LINE_SPACING..ThemePreferences.MAX_ARABIC_LINE_SPACING,
+          colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary
+          ),
+          modifier = Modifier.testTag("display_line_spacing_slider")
+        )
+
+        HorizontalDivider()
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("Translation", fontSize = 14.sp)
+          Switch(checked = showTranslation, onCheckedChange = onShowTranslationChanged)
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("Transliteration", fontSize = 14.sp)
+          Switch(checked = showTransliteration, onCheckedChange = onShowTransliterationChanged)
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text("Close") }
+    }
+  )
 }
 
 @Composable
@@ -713,7 +1073,7 @@ fun SnoozeSkipDialog(
         Button(
           onClick = onSkipNext,
           modifier = Modifier.fillMaxWidth().testTag("skip_session_option"),
-          colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
         ) { Text("Skip Next Unlock Only") }
       }
     },
@@ -745,13 +1105,7 @@ fun RecallExercisesDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = {
-      Text(
-        text = "Connection & Similar Verses",
-        fontWeight = FontWeight.Bold,
-        fontSize = 17.sp
-      )
-    },
+    title = { Text("Connection & Similar Verses", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
     text = {
       Column(
         modifier = Modifier
@@ -760,22 +1114,20 @@ fun RecallExercisesDialog(
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        // 1. Verse Connection Exercise
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
           Text("Verse Connection", fontWeight = FontWeight.Bold, fontSize = 14.sp)
         }
-
         if (nextVerseHint != null) {
           Text(
-            text = "Try recalling the opening of ${nextVerseHint.surahNameEnglish} : ${nextVerseHint.ayahNumberInSurah}",
+            text = "Opening of ${nextVerseHint.surahNameEnglish} · ${nextVerseHint.ayahNumberInSurah}",
             fontSize = 12.sp
           )
           Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            color = Color(0xFF102820)
+            color = MaterialTheme.colorScheme.surfaceVariant
           ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
               Text(
@@ -784,7 +1136,7 @@ fun RecallExercisesDialog(
                   revealNextVerse -> "$nextOpeningWords ..."
                   else -> "• • •"
                 },
-                color = GoldLight,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontFamily = FontFamily.Serif,
                 fontSize = 19.sp,
                 lineHeight = 32.sp,
@@ -794,11 +1146,7 @@ fun RecallExercisesDialog(
             }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-              onClick = { revealNextVerse = true },
-              modifier = Modifier.weight(1f),
-              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-            ) {
+            OutlinedButton(onClick = { revealNextVerse = true }, modifier = Modifier.weight(1f)) {
               Text("First 3 Words", fontSize = 11.sp, maxLines = 1)
             }
             OutlinedButton(
@@ -806,22 +1154,15 @@ fun RecallExercisesDialog(
                 revealNextVerse = true
                 revealFullNext = true
               },
-              modifier = Modifier.weight(1f),
-              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-              Text("Reveal Verse", fontSize = 11.sp, maxLines = 1)
-            }
+              modifier = Modifier.weight(1f)
+            ) { Text("Reveal Verse", fontSize = 11.sp, maxLines = 1) }
           }
         } else {
-          Text(
-            text = "Download the next Surah for offline verse-connection exercises.",
-            fontSize = 12.sp
-          )
+          Text("Download the next Surah for offline verse-connection exercises.", fontSize = 12.sp)
         }
 
         HorizontalDivider()
 
-        // 2. Similar Verses Comparison (Mutashabihat)
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Default.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
@@ -830,40 +1171,34 @@ fun RecallExercisesDialog(
 
         if (similarVerses.isEmpty()) {
           Text(
-            text = "No closely matching verses found in your downloaded Surahs yet. Download more Surahs in Settings for broader comparison.",
+            text = "No closely matching verses found in your downloaded Surahs yet.",
             fontSize = 12.sp
           )
         } else {
           similarVerses.forEach { match ->
-            Card(
+            Surface(
               modifier = Modifier.fillMaxWidth(),
               shape = RoundedCornerShape(12.dp),
-              colors = CardDefaults.cardColors(containerColor = Color(0xFF132D24))
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
             ) {
               Column(
                 modifier = Modifier.padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
               ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                   Text(
-                    text = "${match.ayah.surahNameEnglish} : ${match.ayah.ayahNumberInSurah}",
-                    color = GoldLight,
+                    text = "${match.ayah.surahNameEnglish} · ${match.ayah.ayahNumberInSurah}",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                   )
                   Text(
                     text = "${(match.similarityScore * 100).toInt()}% match",
-                    color = Color(0xFFA7E3C9),
                     fontSize = 10.sp
                   )
                 }
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                   Text(
                     text = match.ayah.textArabic,
-                    color = Color(0xFFFFF7E6),
                     fontFamily = FontFamily.Serif,
                     fontSize = 16.sp,
                     lineHeight = 28.sp,
@@ -881,11 +1216,4 @@ fun RecallExercisesDialog(
       TextButton(onClick = onDismiss) { Text("Close") }
     }
   )
-}
-
-private fun formatAudioTime(millis: Long): String {
-  val totalSec = millis / 1000
-  val min = totalSec / 60
-  val sec = totalSec % 60
-  return String.format(Locale.US, "%02d:%02d", min, sec)
 }

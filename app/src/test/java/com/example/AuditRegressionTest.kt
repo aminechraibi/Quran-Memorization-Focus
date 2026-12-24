@@ -14,6 +14,7 @@ import com.example.data.local.QuranDatabase
 import com.example.data.local.QuranMigrations
 import com.example.data.local.UserSettingsEntity
 import com.example.data.preferences.AppThemeMode
+import com.example.memorization.MemorizationMode
 import com.example.memorization.QuietHoursEvaluator
 import com.example.memorization.ReviewQuality
 import com.example.memorization.SimilarVerseFinder
@@ -169,8 +170,10 @@ class AuditRegressionTest {
       ReviewQuality.AGAIN,
       now
     )
-    assertEquals(1, lapsed.intervalDays)
+    assertEquals(0, lapsed.intervalDays)
     assertEquals(0, lapsed.reviewRepetitions)
+    assertFalse("AGAIN must keep passage unmastered in the review queue", lapsed.isCompleted)
+    assertTrue("AGAIN must mark passage immediately due", lapsed.nextReviewTimestamp <= now)
     assertEquals(2, lapsed.difficultyLevel)
 
     val due = base.copy(isCompleted = true, nextReviewTimestamp = now - 1000L)
@@ -281,5 +284,29 @@ class AuditRegressionTest {
     val firstWordHidden = pickFirstWordRecallHiddenKeys(listOf(ayah))
     assertFalse("First word must remain visible", "1_0" in firstWordHidden)
     assertTrue("Remaining words must be hidden", firstWordHidden.size == 7)
+
+    val fullHidden = pickRandomOccludedWords(listOf(ayah), hideFraction = 1.0f, random = Random(1))
+    assertEquals("100% mode must hide all 8 memorizable words", 8, fullHidden.size)
+  }
+
+  @Test
+  fun `memorization mode parsing defaults safely to hifz`() {
+    assertEquals(MemorizationMode.HIFZ, MemorizationMode.fromString(null))
+    assertEquals(MemorizationMode.HIFZ, MemorizationMode.fromString("UNKNOWN"))
+    assertEquals(MemorizationMode.TILAWA, MemorizationMode.fromString("TILAWA"))
+    assertEquals(MemorizationMode.MURAJAA, MemorizationMode.fromString("MURAJAA"))
+  }
+
+  @Test
+  fun `backup preserves 100 percent word hiding preference`() {
+    val json = BackupManager.exportToJson(
+      settings = UserSettingsEntity(wordHidePercent = 100),
+      themeMode = AppThemeMode.LIGHT,
+      repeatSingleVerseAudio = false,
+      allAyahs = emptyList()
+    )
+    val result = BackupManager.parseAndValidate(json)
+    assertTrue(result is BackupImportResult.Success)
+    assertEquals(100, (result as BackupImportResult.Success).backup.settings.wordHidePercent)
   }
 }

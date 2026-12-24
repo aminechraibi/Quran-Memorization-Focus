@@ -6,8 +6,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.memorization.MemorizationMode
 import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
 import com.example.ui.text.sanitizeLinkingColorHex
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +38,8 @@ class ThemePreferences(private val context: Context) {
     val REPEAT_SINGLE_VERSE_AUDIO = booleanPreferencesKey("repeat_single_verse_audio")
     val HIGHLIGHT_LINKING_WORDS = booleanPreferencesKey("highlight_linking_words")
     val LINKING_WORDS_COLOR_HEX = stringPreferencesKey("linking_words_color_hex")
+    val DEFAULT_MEMORIZATION_MODE = stringPreferencesKey("default_memorization_mode")
+    val ARABIC_LINE_SPACING = floatPreferencesKey("arabic_line_spacing")
   }
 
   val themeModeFlow: Flow<AppThemeMode> = context.appDataStore.data
@@ -86,6 +90,31 @@ class ThemePreferences(private val context: Context) {
       sanitizeLinkingColorHex(prefs[Keys.LINKING_WORDS_COLOR_HEX] ?: DEFAULT_LINKING_WORDS_COLOR_HEX)
     }
 
+  val defaultMemorizationModeFlow: Flow<MemorizationMode> = context.appDataStore.data
+    .catch { exception ->
+      if (exception is IOException) {
+        emit(emptyPreferences())
+      } else {
+        throw exception
+      }
+    }
+    .map { prefs ->
+      MemorizationMode.fromString(prefs[Keys.DEFAULT_MEMORIZATION_MODE])
+    }
+
+  val arabicLineSpacingFlow: Flow<Float> = context.appDataStore.data
+    .catch { exception ->
+      if (exception is IOException) {
+        emit(emptyPreferences())
+      } else {
+        throw exception
+      }
+    }
+    .map { prefs ->
+      (prefs[Keys.ARABIC_LINE_SPACING] ?: DEFAULT_ARABIC_LINE_SPACING)
+        .coerceIn(MIN_ARABIC_LINE_SPACING, MAX_ARABIC_LINE_SPACING)
+    }
+
   suspend fun setThemeMode(mode: AppThemeMode) {
     context.appDataStore.edit { prefs ->
       prefs[Keys.THEME_MODE] = mode.name
@@ -110,9 +139,27 @@ class ThemePreferences(private val context: Context) {
     }
   }
 
+  suspend fun setDefaultMemorizationMode(mode: MemorizationMode) {
+    context.appDataStore.edit { prefs ->
+      prefs[Keys.DEFAULT_MEMORIZATION_MODE] = mode.name
+    }
+  }
+
+  suspend fun setArabicLineSpacing(multiplier: Float) {
+    context.appDataStore.edit { prefs ->
+      prefs[Keys.ARABIC_LINE_SPACING] = multiplier.coerceIn(MIN_ARABIC_LINE_SPACING, MAX_ARABIC_LINE_SPACING)
+    }
+  }
+
   suspend fun resetPreferences() {
     context.appDataStore.edit { prefs ->
       prefs.clear()
     }
+  }
+
+  companion object {
+    const val DEFAULT_ARABIC_LINE_SPACING = 1.85f
+    const val MIN_ARABIC_LINE_SPACING = 1.4f
+    const val MAX_ARABIC_LINE_SPACING = 2.6f
   }
 }

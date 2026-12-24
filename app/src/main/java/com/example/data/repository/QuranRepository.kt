@@ -409,7 +409,7 @@ class QuranRepository(
   }
 
   suspend fun setWordHidePercent(percent: Int) = withContext(Dispatchers.IO) {
-    settingsDao.setWordHidePercent(percent.coerceIn(10, 80))
+    settingsDao.setWordHidePercent(percent.coerceIn(10, 100))
   }
 
   suspend fun setDailyTargets(newTarget: Int, reviewTarget: Int) = withContext(Dispatchers.IO) {

@@ -19,6 +19,7 @@ import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.OfflineDownloadProgress
 import com.example.data.repository.QuranRepository
 import com.example.diagnostics.AppLogger
+import com.example.memorization.MemorizationMode
 import com.example.memorization.ReviewQuality
 import com.example.memorization.SimilarVerseFinder
 import com.example.service.UnlockMonitorService
@@ -36,6 +37,8 @@ data class QuranUiState(
   val currentAyahs: List<AyahEntity> = emptyList(),
   val settings: UserSettingsEntity = UserSettingsEntity(),
   val themeMode: AppThemeMode = AppThemeMode.LIGHT,
+  val defaultMemorizationMode: MemorizationMode = MemorizationMode.HIFZ,
+  val arabicLineSpacing: Float = ThemePreferences.DEFAULT_ARABIC_LINE_SPACING,
   val highlightLinkingWords: Boolean = false,
   val linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
   val completedCount: Int = 0,
@@ -174,6 +177,18 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       }
     }
 
+    viewModelScope.launch {
+      themePreferences.defaultMemorizationModeFlow.collect { mode ->
+        _uiState.update { it.copy(defaultMemorizationMode = mode) }
+      }
+    }
+
+    viewModelScope.launch {
+      themePreferences.arabicLineSpacingFlow.collect { spacing ->
+        _uiState.update { it.copy(arabicLineSpacing = spacing) }
+      }
+    }
+
     loadSelectedSurah(1)
     refreshCacheInfo()
   }
@@ -203,11 +218,33 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun onDoneClicked(onDismiss: () -> Unit, quality: ReviewQuality = ReviewQuality.GOOD) {
+  fun onDoneClicked(
+    onDismiss: () -> Unit,
+    quality: ReviewQuality = ReviewQuality.GOOD,
+    mode: MemorizationMode = uiState.value.defaultMemorizationMode
+  ) {
+    if (mode == MemorizationMode.TILAWA) {
+      // Tilawa mode never modifies memorization progress or schedules.
+      audioPlayer.pause()
+      onDismiss()
+      return
+    }
     viewModelScope.launch {
       val state = uiState.value
       val currentId = state.settings.currentAyahId
-      val nextId = repository.markDoneAndAdvance(currentId, quality)
+      val nextId = if (mode == MemorizationMode.MURAJAA) {
+        repository.reviewAyahWithQuality(currentId, quality)
+        val queue = prioritizeReviewQueue(state)
+        val nextInQueue = queue.firstOrNull { it != currentId }
+        if (nextInQueue != null) {
+          repository.setCurrentAyah(nextInQueue)
+          nextInQueue
+        } else {
+          currentId
+        }
+      } else {
+        repository.markDoneAndAdvance(currentId, quality)
+      }
       val count = state.settings.versesCount.coerceIn(1, 10)
       val nextAyahs = repository.getAyahsBlock(nextId, count)
       val first = nextAyahs.firstOrNull()
@@ -221,6 +258,54 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       audioPlayer.pause()
       onDismiss()
     }
+  }
+
+  private fun prioritizeReviewQueue(state: QuranUiState): List<Int> {
+    // Prioritize scheduled due passages first, then bookmarked/difficult passages.
+    return (state.dueReviewAyahIds + state.bookmarkedAyahIds.toList()).distinct()
+  }
+
+  fun jumpToNextReviewPassageIfAvailable() {
+    val state = uiState.value
+    val queue = prioritizeReviewQueue(state)
+    val currentId = state.settings.currentAyahId
+    if (queue.isNotEmpty() && currentId !in queue) {
+      selectAyahToMemorize(queue.first())
+    }
+  }
+
+  fun navigateNextForMode(mode: MemorizationMode) {
+    if (mode == MemorizationMode.MURAJAA) {
+      val queue = prioritizeReviewQueue(uiState.value)
+      if (queue.isNotEmpty()) {
+        val currentIdx = queue.indexOf(uiState.value.settings.currentAyahId)
+        val targetId = if (currentIdx in queue.indices) {
+          queue[(currentIdx + 1) % queue.size]
+        } else {
+          queue.first()
+        }
+        selectAyahToMemorize(targetId)
+        return
+      }
+    }
+    nextAyah()
+  }
+
+  fun navigatePreviousForMode(mode: MemorizationMode) {
+    if (mode == MemorizationMode.MURAJAA) {
+      val queue = prioritizeReviewQueue(uiState.value)
+      if (queue.isNotEmpty()) {
+        val currentIdx = queue.indexOf(uiState.value.settings.currentAyahId)
+        val targetId = if (currentIdx in queue.indices) {
+          queue[(currentIdx - 1 + queue.size) % queue.size]
+        } else {
+          queue.first()
+        }
+        selectAyahToMemorize(targetId)
+        return
+      }
+    }
+    previousAyah()
   }
 
   fun reviewAyahWithQuality(ayahId: Int, quality: ReviewQuality) {
@@ -239,7 +324,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun onRepeatClicked(onDismiss: () -> Unit) {
+  fun onRepeatClicked(
+    onDismiss: () -> Unit = {},
+    dismissAfter: Boolean = true
+  ) {
     viewModelScope.launch {
       val state = uiState.value
       val ayahs = if (state.currentAyahs.isNotEmpty()) state.currentAyahs else listOfNotNull(state.currentAyah)
@@ -254,8 +342,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
           currentAyahs = updatedAyahs
         )
       }
-      audioPlayer.pause()
-      onDismiss()
+      if (dismissAfter) {
+        audioPlayer.pause()
+        onDismiss()
+      }
     }
   }
 
@@ -399,8 +489,26 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
   fun cycleAudioSpeed() = audioPlayer.cyclePlaybackSpeed()
   fun setAudioSpeed(speed: Float) = audioPlayer.setPlaybackSpeed(speed)
 
+  fun skipAudioPrevious() {
+    val state = uiState.value
+    audioPlayer.skipToPreviousVerse(state.currentAyahs, state.settings.selectedReciter)
+  }
+
+  fun skipAudioNext() {
+    val state = uiState.value
+    audioPlayer.skipToNextVerse(state.currentAyahs, state.settings.selectedReciter)
+  }
+
   fun setThemeMode(mode: AppThemeMode) {
     viewModelScope.launch { themePreferences.setThemeMode(mode) }
+  }
+
+  fun setDefaultMemorizationMode(mode: MemorizationMode) {
+    viewModelScope.launch { themePreferences.setDefaultMemorizationMode(mode) }
+  }
+
+  fun setArabicLineSpacing(multiplier: Float) {
+    viewModelScope.launch { themePreferences.setArabicLineSpacing(multiplier) }
   }
 
   fun setHighlightLinkingWords(enabled: Boolean) {
@@ -615,7 +723,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun setWordHidePercent(percent: Int) {
-    viewModelScope.launch { repository.setWordHidePercent(percent.coerceIn(10, 80)) }
+    viewModelScope.launch { repository.setWordHidePercent(percent.coerceIn(10, 100)) }
   }
 
   fun setDailyTargets(newTarget: Int, reviewTarget: Int) {

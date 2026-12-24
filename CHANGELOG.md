@@ -5,6 +5,28 @@ All notable changes to **Quran Memorizer** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-24
+
+### Changed
+- **Tabbed Settings Screen**: Organized Settings into four focused Material 3 tabs — **General** (test unlock, unlock behavior, quiet hours, daily plan, permissions), **Display** (theme, verses per block & jump step, font size, line spacing, linking words), **Audio** (reciter, speed, autoplay, repetition goal, pauses & block repeats), and **Data** (offline Quran download, cache limit, backup/restore, diagnostics, about, support) — with localized English/Arabic labels, persisted tab selection, and scroll-to-top on tab switch.
+
+## [1.6.0] - 2026-12-24
+
+### Added
+- **Redesigned Memorization Screen (Flat Material 3)**: Minimal header (`Surah · range`, tappable `Repetitions: x/y` dialog, bookmark, overflow menu, single close button), compact one-row memorization toolbar (**Mode** dropdown, **Hide** dropdown with `Off / 20% / 40% / 60% / 80% / 100%` + New Random Exercise, **1st Word** toggle, **Linking Words** icon toggle), borderless scrollable Quran reading area with no automatic Bismillah, external **Previous / Next** navigation row, and compact single-row audio toolbar with an expandable **Audio Options** bottom sheet.
+- **Meaningful Memorization Modes**: **Hifz** (word hiding, hints, SM-2 scheduling), **Tilawa** (full verses without hiding, Restart + Finish Reading actions that never alter progress), and **Muraja'a** (prioritizes scheduled due and bookmarked passages). Configurable default mode and **Arabic Line Spacing (`1.4x–2.6x`)** stored in DataStore and exposed in Settings.
+- **Done Split Button**: Replaced the separate difficulty-rating row with a single **Done (Good)** split button (`Again / Hard / Good / Easy` dropdown updates label without submitting; duplicate submission guard).
+- **Audio Improvements**: Added `0.75x` playback speed, previous/next verse audio buttons, and offline cached vs. streaming status indicator in the audio options sheet.
+
+### Changed
+- `UnlockAyahActivity` now enables edge-to-edge and respects the selected Light, Dark, or System theme with matching status/navigation bar icon colors.
+- Expanded `wordHidePercent` range from `10..80%` to `10..100%` across UI, Repository, ViewModel, and Backup export/import while continuing to keep Quranic Waqf pause marks visible.
+- Hidden-word positions, active mode, and selected recall quality persist across recompositions and configuration changes via `rememberSaveable` until explicitly shuffled or navigating to another passage.
+- Added `Display Settings` navigation from the unlock overflow menu directly into the Settings tab.
+
+### Fixed
+- `ReviewQuality.AGAIN` now keeps the passage unmastered (`isCompleted = false`) and immediately due (`intervalDays = 0`) in the review queue instead of scheduling it as mastered.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

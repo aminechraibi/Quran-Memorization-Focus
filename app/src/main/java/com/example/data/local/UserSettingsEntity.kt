@@ -23,7 +23,7 @@ data class UserSettingsEntity(
   val cacheLimitMb: Int = 100, // Configurable audio cache cap (MB)
   val recitationPauseSeconds: Int = 0, // Pause between consecutive verses (0..10s)
   val blockRepeatCount: Int = 1, // Repeats per displayed verse block (1..10x)
-  val wordHidePercent: Int = 40, // Adjustable occlusion percentage (10..80%)
+  val wordHidePercent: Int = 40, // Adjustable occlusion percentage (10..100%)
   val dailyNewTarget: Int = 5, // Daily new verses target
   val dailyReviewTarget: Int = 10, // Daily revision verses target
   val quietHoursEnabled: Boolean = false,

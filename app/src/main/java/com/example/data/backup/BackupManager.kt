@@ -92,7 +92,7 @@ object BackupManager {
         put("cacheLimitMb", settings.cacheLimitMb.coerceIn(AudioCacheManager.MIN_CACHE_LIMIT_MB, AudioCacheManager.MAX_CACHE_LIMIT_MB))
         put("recitationPauseSeconds", settings.recitationPauseSeconds.coerceIn(0, 10))
         put("blockRepeatCount", settings.blockRepeatCount.coerceIn(1, 10))
-        put("wordHidePercent", settings.wordHidePercent.coerceIn(10, 80))
+        put("wordHidePercent", settings.wordHidePercent.coerceIn(10, 100))
         put("dailyNewTarget", settings.dailyNewTarget.coerceIn(1, 100))
         put("dailyReviewTarget", settings.dailyReviewTarget.coerceIn(1, 200))
         put("quietHoursEnabled", settings.quietHoursEnabled)
@@ -196,7 +196,7 @@ object BackupManager {
           .coerceIn(AudioCacheManager.MIN_CACHE_LIMIT_MB, AudioCacheManager.MAX_CACHE_LIMIT_MB),
         recitationPauseSeconds = settingsObj.optInt("recitationPauseSeconds", 0).coerceIn(0, 10),
         blockRepeatCount = settingsObj.optInt("blockRepeatCount", 1).coerceIn(1, 10),
-        wordHidePercent = settingsObj.optInt("wordHidePercent", 40).coerceIn(10, 80),
+        wordHidePercent = settingsObj.optInt("wordHidePercent", 40).coerceIn(10, 100),
         dailyNewTarget = settingsObj.optInt("dailyNewTarget", 5).coerceIn(1, 100),
         dailyReviewTarget = settingsObj.optInt("dailyReviewTarget", 10).coerceIn(1, 200),
         quietHoursEnabled = settingsObj.optBoolean("quietHoursEnabled", false),

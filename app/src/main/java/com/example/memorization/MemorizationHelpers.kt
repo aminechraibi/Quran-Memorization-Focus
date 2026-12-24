@@ -17,6 +17,20 @@ enum class ReviewQuality(val score: Int, val label: String) {
   EASY(5, "Easy")
 }
 
+/**
+ * Distinct behavioral modes for the memorization / unlock screen.
+ */
+enum class MemorizationMode(val label: String, val subtitle: String) {
+  HIFZ("Hifz", "Memorize new verses with hiding, hints & SM-2"),
+  TILAWA("Tilawa", "Read & listen without hiding or changing progress"),
+  MURAJAA("Muraja'a", "Review due and bookmarked verses");
+
+  companion object {
+    fun fromString(value: String?): MemorizationMode =
+      entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: HIFZ
+  }
+}
+
 data class ScheduleUpdate(
   val easeFactor: Float,
   val intervalDays: Int,
@@ -49,7 +63,7 @@ object SpacedRepetitionScheduler {
 
     if (q < 3) {
       reps = 0
-      interval = 1
+      interval = 0
     } else {
       interval = when (reps) {
         0 -> 1
@@ -64,7 +78,9 @@ object SpacedRepetitionScheduler {
 
     val delta = 0.1f - (5 - q) * (0.08f + (5 - q) * 0.02f)
     ease = (ease + delta).coerceIn(1.3f, 3.5f)
-    interval = interval.coerceIn(1, 365)
+    if (q >= 3) {
+      interval = interval.coerceIn(1, 365)
+    }
 
     val difficulty = when (quality) {
       ReviewQuality.AGAIN -> 2
@@ -73,13 +89,17 @@ object SpacedRepetitionScheduler {
       ReviewQuality.EASY -> 0
     }
 
+    // AGAIN keeps the passage immediately due in the review queue rather than marking it mastered.
+    val nextTimestamp = if (q < 3) nowMs else nowMs + interval * MILLIS_PER_DAY
+    val mastered = if (q < 3) false else true
+
     return ScheduleUpdate(
       easeFactor = ease,
       intervalDays = interval,
       reviewRepetitions = reps,
-      nextReviewTimestamp = nowMs + interval * MILLIS_PER_DAY,
+      nextReviewTimestamp = nextTimestamp,
       difficultyLevel = difficulty,
-      isCompleted = q >= 3 || current.isCompleted
+      isCompleted = mastered
     )
   }
 

@@ -33,6 +33,7 @@ data class AudioPlayerState(
   val pauseBetweenVersesSeconds: Int = 0,
   val blockRepeatCount: Int = 1,
   val currentBlockIteration: Int = 1,
+  val isOfflineCached: Boolean = false,
   val errorMessage: String? = null
 )
 
@@ -158,12 +159,14 @@ class QuranAudioPlayer(
       }
 
       val cachedFile = cacheManager.getCachedAudioFile(surah, ayah, reciter)
+      val isCached = cachedFile != null
       val audioSourceUri = if (cachedFile != null) {
         Uri.fromFile(cachedFile)
       } else {
         val url = directUrl ?: QuranSeedData.formatAudioUrl(surah, ayah, reciter)
         Uri.parse(url)
       }
+      _playerState.update { it.copy(isOfflineCached = isCached) }
 
       mediaPlayer = MediaPlayer().apply {
         setAudioAttributes(
@@ -374,14 +377,33 @@ class QuranAudioPlayer(
   fun cyclePlaybackSpeed(): Float {
     val current = _playerState.value.playbackSpeed
     val next = when (current) {
+      0.75f -> 1.0f
       1.0f -> 1.25f
       1.25f -> 1.5f
       1.5f -> 2.0f
       2.0f -> 3.0f
-      else -> 1.0f
+      else -> 0.75f
     }
     setPlaybackSpeed(next)
     return next
+  }
+
+  fun skipToPreviousVerse(ayahs: List<AyahEntity>, reciter: String) {
+    if (ayahs.isEmpty()) return
+    val currentIdx = _playerState.value.selectedStartIndex.coerceIn(0, ayahs.lastIndex)
+    val prevIdx = (currentIdx - 1).coerceAtLeast(0)
+    playAyahsFromIndex(ayahs, prevIdx, reciter, _playerState.value.repeatSingleVerse)
+  }
+
+  fun skipToNextVerse(ayahs: List<AyahEntity>, reciter: String) {
+    if (ayahs.isEmpty()) return
+    val currentIdx = _playerState.value.selectedStartIndex.coerceIn(0, ayahs.lastIndex)
+    val nextIdx = (currentIdx + 1).coerceAtMost(ayahs.lastIndex)
+    playAyahsFromIndex(ayahs, nextIdx, reciter, _playerState.value.repeatSingleVerse)
+  }
+
+  fun isVerseCached(surah: Int, ayah: Int, reciter: String): Boolean {
+    return cacheManager.isAudioCached(surah, ayah, reciter)
   }
 
   fun replay() {

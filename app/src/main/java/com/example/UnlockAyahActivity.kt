@@ -1,17 +1,25 @@
 package com.example
 
+import android.app.Activity
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.preferences.AppThemeMode
 import com.example.service.UnlockMonitorService
 import com.example.ui.screens.MemorizeUnlockScreen
 import com.example.ui.theme.QuranMemorizerTheme
@@ -23,6 +31,7 @@ class UnlockAyahActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    enableEdgeToEdge()
 
     try {
       val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -36,8 +45,24 @@ class UnlockAyahActivity : ComponentActivity() {
         dismissUnlockActivity()
       }
 
-      QuranMemorizerTheme(darkTheme = true) {
-        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      val isDarkTheme = when (uiState.themeMode) {
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+      }
+
+      val view = LocalView.current
+      if (!view.isInEditMode) {
+        SideEffect {
+          val window = (view.context as? Activity)?.window ?: return@SideEffect
+          val controller = WindowCompat.getInsetsController(window, view)
+          controller.isAppearanceLightStatusBars = !isDarkTheme
+          controller.isAppearanceLightNavigationBars = !isDarkTheme
+        }
+      }
+
+      QuranMemorizerTheme(darkTheme = isDarkTheme) {
         val primaryId = uiState.currentAyah?.id ?: -1
 
         MemorizeUnlockScreen(
@@ -45,6 +70,8 @@ class UnlockAyahActivity : ComponentActivity() {
           ayahs = uiState.currentAyahs,
           settings = uiState.settings,
           audioState = uiState.audioState,
+          defaultMode = uiState.defaultMemorizationMode,
+          arabicLineSpacing = uiState.arabicLineSpacing,
           isTestMode = false,
           isBookmarked = primaryId in uiState.bookmarkedAyahIds,
           nextVerseHint = uiState.nextVerseHint,
@@ -52,8 +79,17 @@ class UnlockAyahActivity : ComponentActivity() {
           highlightLinkingWords = uiState.highlightLinkingWords,
           linkingWordsColorHex = uiState.linkingWordsColorHex,
           onFontSizeChanged = { viewModel.setArabicFontSize(it) },
+          onLineSpacingChanged = { viewModel.setArabicLineSpacing(it) },
           onWordHidePercentChanged = { viewModel.setWordHidePercent(it) },
-          onCycleAudioSpeed = { viewModel.cycleAudioSpeed() },
+          onToggleTranslation = { viewModel.setShowTranslation(!uiState.settings.showTranslation) },
+          onToggleTransliteration = { viewModel.setShowTransliteration(!uiState.settings.showTransliteration) },
+          onToggleLinkingWords = { viewModel.setHighlightLinkingWords(!uiState.highlightLinkingWords) },
+          onReciterChanged = { viewModel.setSelectedReciter(it) },
+          onAudioSpeedChanged = { viewModel.setAudioSpeed(it) },
+          onSkipAudioPrevious = { viewModel.skipAudioPrevious() },
+          onSkipAudioNext = { viewModel.skipAudioNext() },
+          onBlockRepeatChanged = { viewModel.setBlockRepeatCount(it) },
+          onRecitationPauseChanged = { viewModel.setRecitationPauseSeconds(it) },
           onToggleBookmark = { id -> viewModel.toggleBookmark(id) },
           onSnoozeClicked = { mins ->
             viewModel.snoozeUnlock(mins)
@@ -63,21 +99,31 @@ class UnlockAyahActivity : ComponentActivity() {
             viewModel.skipNextUnlockSession()
             dismissUnlockActivity()
           },
-          onIncrementRepetition = { viewModel.incrementCurrentAyahRepetition() },
-          onDecrementRepetition = { viewModel.decrementCurrentAyahRepetition() },
-          onDoneClicked = { quality ->
+          onSetRepetitionCount = { count -> viewModel.updateCurrentAyahRepetition(count) },
+          onSetRepetitionGoal = { goal -> viewModel.setRepeatCountGoal(goal) },
+          onEnterMurajaaMode = { viewModel.jumpToNextReviewPassageIfAvailable() },
+          onOpenSettings = {
+            val intent = Intent(this, MainActivity::class.java).apply {
+              putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(intent)
+          },
+          onDoneClicked = { quality, mode ->
             viewModel.onDoneClicked(
               onDismiss = { dismissUnlockActivity() },
-              quality = quality
+              quality = quality,
+              mode = mode
             )
           },
-          onRepeatClicked = {
-            viewModel.onRepeatClicked {
-              dismissUnlockActivity()
-            }
+          onRepeatClicked = { dismissAfter ->
+            viewModel.onRepeatClicked(
+              onDismiss = { dismissUnlockActivity() },
+              dismissAfter = dismissAfter
+            )
           },
-          onPreviousClicked = { viewModel.previousAyah() },
-          onNextClicked = { viewModel.nextAyah() },
+          onPreviousClicked = { mode -> viewModel.navigatePreviousForMode(mode) },
+          onNextClicked = { mode -> viewModel.navigateNextForMode(mode) },
           onToggleAudio = { viewModel.toggleAudioPlayback() },
           onSelectAudioStartVerse = { viewModel.selectAudioStartVerse(it) },
           onToggleRepeatSingleVerse = { viewModel.toggleAudioRepeatSingleVerse() },

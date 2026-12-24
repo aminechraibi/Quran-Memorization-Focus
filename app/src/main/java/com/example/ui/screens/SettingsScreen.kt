@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,20 +74,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +102,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -103,6 +111,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,8 +119,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.UserSettingsEntity
 import com.example.data.preferences.AppThemeMode
+import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.OfflineDownloadProgress
 import com.example.diagnostics.AppLogger
+import com.example.memorization.MemorizationMode
+import java.util.Locale
 import com.example.ui.components.AudioRepetitionControls
 import com.example.ui.components.CompactStepper
 import com.example.ui.components.DailyPlanAndRecallCard
@@ -135,11 +147,20 @@ import kotlinx.coroutines.withContext
 
 private const val SUPPORT_KOFI_URL = "https://ko-fi.com/P5P21ZQGK2"
 
+private enum class SettingsTab(@StringRes val labelRes: Int, val tag: String) {
+  GENERAL(R.string.settings_tab_general, "general"),
+  DISPLAY(R.string.settings_tab_display, "display"),
+  AUDIO(R.string.settings_tab_audio, "audio"),
+  DATA(R.string.settings_tab_data, "data")
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
   settings: UserSettingsEntity,
   themeMode: AppThemeMode = AppThemeMode.LIGHT,
+  defaultMemorizationMode: MemorizationMode = MemorizationMode.HIFZ,
+  arabicLineSpacing: Float = ThemePreferences.DEFAULT_ARABIC_LINE_SPACING,
   selectedAudioSpeed: Float = 1.0f,
   highlightLinkingWords: Boolean = false,
   linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
@@ -148,6 +169,8 @@ fun SettingsScreen(
   downloadedSurahsCount: Int = 0,
   offlineDownload: OfflineDownloadProgress = OfflineDownloadProgress(),
   onThemeModeChanged: (AppThemeMode) -> Unit = {},
+  onDefaultModeChanged: (MemorizationMode) -> Unit = {},
+  onLineSpacingChanged: (Float) -> Unit = {},
   onUnlockEnabledChanged: (Boolean) -> Unit,
   onCooldownChanged: (Int) -> Unit,
   onQuietHoursEnabledChanged: (Boolean) -> Unit = {},
@@ -263,15 +286,24 @@ fun SettingsScreen(
     }
   }
 
-  LazyColumn(
+  var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+  val selectedTab = SettingsTab.entries[selectedTabIndex.coerceIn(0, SettingsTab.entries.lastIndex)]
+  val listState = rememberLazyListState()
+
+  LaunchedEffect(selectedTabIndex) {
+    listState.scrollToItem(0)
+  }
+
+  Column(
     modifier = Modifier
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
-      .padding(horizontal = 16.dp),
-    contentPadding = PaddingValues(top = 16.dp, bottom = 100.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp)
   ) {
-    item {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
+    ) {
       Text(
         text = "Settings & Behavior",
         fontSize = 22.sp,
@@ -281,12 +313,49 @@ fun SettingsScreen(
       Text(
         text = "Customize theme, unlock behavior, recitation, backups, and diagnostics",
         fontSize = 13.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
       )
     }
 
-    // Test Mode Quick Access Card
-    item {
+    PrimaryTabRow(
+      selectedTabIndex = selectedTab.ordinal,
+      containerColor = MaterialTheme.colorScheme.background,
+      contentColor = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.fillMaxWidth()
+    ) {
+      SettingsTab.entries.forEach { tab ->
+        val label = stringResource(tab.labelRes)
+        Tab(
+          selected = selectedTab == tab,
+          onClick = { selectedTabIndex = tab.ordinal },
+          text = {
+            Text(
+              text = label,
+              fontSize = 13.sp,
+              fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Medium,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis
+            )
+          },
+          modifier = Modifier.testTag("settings_tab_${tab.tag}")
+        )
+      }
+    }
+
+    LazyColumn(
+      state = listState,
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp),
+      contentPadding = PaddingValues(top = 14.dp, bottom = 100.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+      // Test Mode Quick Access Card (General)
+      if (selectedTab == SettingsTab.GENERAL) item {
       Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -330,8 +399,8 @@ fun SettingsScreen(
       }
     }
 
-    // Theme Selector (Light default, Dark, System)
-    item {
+    // Theme Selector (Light default, Dark, System) (Display)
+    if (selectedTab == SettingsTab.DISPLAY) item {
       SettingsSectionHeader(title = "Appearance", icon = Icons.Default.Palette)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -370,8 +439,8 @@ fun SettingsScreen(
       }
     }
 
-    // 1. Unlock Behavior Section
-    item {
+    // 1. Unlock Behavior Section (General)
+    if (selectedTab == SettingsTab.GENERAL) item {
       SettingsSectionHeader(title = "Unlock Behavior", icon = Icons.Default.Speed)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -447,12 +516,42 @@ fun SettingsScreen(
               }
             }
           }
+
+          HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
+
+          Text(
+            text = "Default Unlock Mode",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Text(
+            text = "Starting mode when the memorization screen opens",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            MemorizationMode.entries.forEach { mode ->
+              OptionChip(
+                label = mode.label,
+                selected = defaultMemorizationMode == mode,
+                onClick = { onDefaultModeChanged(mode) },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("default_mode_option_${mode.name.lowercase()}")
+              )
+            }
+          }
         }
       }
     }
 
-    // 1b. Quiet Hours & Session Controls
-    item {
+    // 1b. Quiet Hours & Session Controls (General)
+    if (selectedTab == SettingsTab.GENERAL) item {
       QuietHoursAndSessionCard(
         settings = settings,
         onQuietHoursEnabledChanged = onQuietHoursEnabledChanged,
@@ -462,8 +561,8 @@ fun SettingsScreen(
       )
     }
 
-    // 1c. Daily Plan & Active Recall Default
-    item {
+    // 1c. Daily Plan & Active Recall Default (General)
+    if (selectedTab == SettingsTab.GENERAL) item {
       DailyPlanAndRecallCard(
         settings = settings,
         onDailyTargetsChanged = onDailyTargetsChanged,
@@ -471,8 +570,8 @@ fun SettingsScreen(
       )
     }
 
-    // 2. Verses Display & Progression Section (Fixed stepper icons & non-wrapping chips!)
-    item {
+    // 2. Verses Display & Progression Section (Display)
+    if (selectedTab == SettingsTab.DISPLAY) item {
       SettingsSectionHeader(title = "Verses Display & Progression", icon = Icons.Default.Tune)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -605,8 +704,8 @@ fun SettingsScreen(
       }
     }
 
-    // 3. Reliability & Permissions
-    item {
+    // 3. Reliability & Permissions (General)
+    if (selectedTab == SettingsTab.GENERAL) item {
       SettingsSectionHeader(title = "Reliability & Permissions", icon = Icons.Default.Security)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -687,8 +786,8 @@ fun SettingsScreen(
       }
     }
 
-    // 4. Audio & Reciter Settings
-    item {
+    // 4. Audio & Reciter Settings (Audio)
+    if (selectedTab == SettingsTab.AUDIO) item {
       SettingsSectionHeader(title = "Audio Recitation", icon = Icons.Default.GraphicEq)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -723,7 +822,7 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            listOf(1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { spd ->
+            listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { spd ->
               val isSelected = kotlin.math.abs(selectedAudioSpeed - spd) < 0.01f
               OptionChip(
                 label = formatSpeedLabel(spd),
@@ -821,8 +920,8 @@ fun SettingsScreen(
       }
     }
 
-    // 5. Display & Typography Settings
-    item {
+    // 5. Display & Typography Settings (Display)
+    if (selectedTab == SettingsTab.DISPLAY) item {
       SettingsSectionHeader(title = "Display & Reading", icon = Icons.Default.TextFields)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -854,9 +953,9 @@ fun SettingsScreen(
           ) {
             Text("10sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Slider(
-              value = settings.arabicFontSizeSp.toFloat().coerceIn(10f, 44f),
+              value = settings.arabicFontSizeSp.toFloat().coerceIn(10f, 48f),
               onValueChange = { onFontSizeChanged(it.toInt()) },
-              valueRange = 10f..44f,
+              valueRange = 10f..48f,
               modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 10.dp)
@@ -867,7 +966,52 @@ fun SettingsScreen(
                 inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
               )
             )
-            Text("44sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("48sp", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "Arabic Line Spacing",
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+              text = String.format(Locale.US, "%.2fx", arabicLineSpacing),
+              fontWeight = FontWeight.Bold,
+              fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.primary
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text("1.4x", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Slider(
+              value = arabicLineSpacing.coerceIn(
+                ThemePreferences.MIN_ARABIC_LINE_SPACING,
+                ThemePreferences.MAX_ARABIC_LINE_SPACING
+              ),
+              onValueChange = { onLineSpacingChanged(it) },
+              valueRange = ThemePreferences.MIN_ARABIC_LINE_SPACING..ThemePreferences.MAX_ARABIC_LINE_SPACING,
+              modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp)
+                .testTag("line_spacing_slider"),
+              colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+              )
+            )
+            Text("2.6x", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
@@ -1056,8 +1200,8 @@ fun SettingsScreen(
       }
     }
 
-    // 5b. Offline Quran Text & Cache Limit
-    item {
+    // 5b. Offline Quran Text & Cache Limit (Data)
+    if (selectedTab == SettingsTab.DATA) item {
       OfflineQuranAndCacheCard(
         downloadedSurahsCount = downloadedSurahsCount,
         offlineDownload = offlineDownload,
@@ -1068,8 +1212,8 @@ fun SettingsScreen(
       )
     }
 
-    // 6. Backup, Restore & Storage
-    item {
+    // 6. Backup, Restore & Storage (Data)
+    if (selectedTab == SettingsTab.DATA) item {
       SettingsSectionHeader(title = "Backup, Restore & Storage", icon = Icons.Default.Backup)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1161,8 +1305,8 @@ fun SettingsScreen(
       }
     }
 
-    // 7. Diagnostics & Error Logs
-    item {
+    // 7. Diagnostics & Error Logs (Data)
+    if (selectedTab == SettingsTab.DATA) item {
       SettingsSectionHeader(title = "Diagnostics", icon = Icons.Default.BugReport)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1238,8 +1382,8 @@ fun SettingsScreen(
       }
     }
 
-    // 8. About (reads app name & versionName from PackageManager, NOT BuildConfig)
-    item {
+    // 8. About (reads app name & versionName from PackageManager, NOT BuildConfig) (Data)
+    if (selectedTab == SettingsTab.DATA) item {
       SettingsSectionHeader(title = "About", icon = Icons.Default.Info)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1273,8 +1417,8 @@ fun SettingsScreen(
       }
     }
 
-    // 9. Support Card (exact required copy & Ko-fi URL)
-    item {
+    // 9. Support Card (exact required copy & Ko-fi URL) (Data)
+    if (selectedTab == SettingsTab.DATA) item {
       SettingsSectionHeader(title = "Support", icon = Icons.Default.Coffee)
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1315,6 +1459,7 @@ fun SettingsScreen(
         }
       }
     }
+  }
   }
 
   // Dialogs

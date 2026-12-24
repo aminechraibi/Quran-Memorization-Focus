@@ -65,11 +65,20 @@ sealed class AppTab(val index: Int, val tag: String, @StringRes val titleRes: In
 
 class MainActivity : ComponentActivity() {
 
+  companion object {
+    const val EXTRA_OPEN_SETTINGS = "open_settings"
+  }
+
   private val viewModel: QuranViewModel by viewModels()
+  private var openSettingsTrigger = mutableIntStateOf(0)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+
+    if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) {
+      openSettingsTrigger.intValue += 1
+    }
 
     // Start background monitor service if enabled
     UnlockMonitorService.startService(this)
@@ -93,21 +102,41 @@ class MainActivity : ComponentActivity() {
       }
 
       QuranMemorizerTheme(darkTheme = isDarkTheme) {
-        QuranAppContent(viewModel = viewModel)
+        QuranAppContent(
+          viewModel = viewModel,
+          openSettingsRequest = openSettingsTrigger.intValue
+        )
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+      openSettingsTrigger.intValue += 1
     }
   }
 }
 
 @Composable
-fun QuranAppContent(viewModel: QuranViewModel) {
+fun QuranAppContent(
+  viewModel: QuranViewModel,
+  openSettingsRequest: Int = 0
+) {
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val allAyahs by (viewModel.getApplication<QuranApplication>()).repository.allAyahs
     .collectAsStateWithLifecycle(initialValue = emptyList())
 
-  var currentTab by remember { mutableIntStateOf(0) }
+  var currentTab by remember { mutableIntStateOf(if (openSettingsRequest > 0) 3 else 0) }
   val snackbarHostState = remember { SnackbarHostState() }
+
+  LaunchedEffect(openSettingsRequest) {
+    if (openSettingsRequest > 0) {
+      currentTab = 3
+    }
+  }
 
   // Request notification permission on Android 13+
   val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -217,6 +246,8 @@ fun QuranAppContent(viewModel: QuranViewModel) {
           3 -> SettingsScreen(
             settings = uiState.settings,
             themeMode = uiState.themeMode,
+            defaultMemorizationMode = uiState.defaultMemorizationMode,
+            arabicLineSpacing = uiState.arabicLineSpacing,
             selectedAudioSpeed = uiState.audioState.playbackSpeed,
             highlightLinkingWords = uiState.highlightLinkingWords,
             linkingWordsColorHex = uiState.linkingWordsColorHex,
@@ -225,6 +256,8 @@ fun QuranAppContent(viewModel: QuranViewModel) {
             downloadedSurahsCount = uiState.downloadedSurahsCount,
             offlineDownload = uiState.offlineDownload,
             onThemeModeChanged = { viewModel.setThemeMode(it) },
+            onDefaultModeChanged = { viewModel.setDefaultMemorizationMode(it) },
+            onLineSpacingChanged = { viewModel.setArabicLineSpacing(it) },
             onUnlockEnabledChanged = { viewModel.setUnlockEnabled(it) },
             onCooldownChanged = { viewModel.setCooldownMinutes(it) },
             onQuietHoursEnabledChanged = { viewModel.setQuietHoursEnabled(it) },
