@@ -60,6 +60,7 @@ class QuranRepository(
   val allProgressFlow: Flow<List<AyahProgressEntity>> = progressDao.getAllProgress()
   val bookmarkedProgressFlow: Flow<List<AyahProgressEntity>> = progressDao.getBookmarkedProgress()
   val recentDailyHistoryFlow: Flow<List<DailyHistoryEntity>> = progressDao.getRecentDailyHistory()
+  val allDailyHistoryFlow: Flow<List<DailyHistoryEntity>> = progressDao.getAllDailyHistory()
 
   fun getDueRevisionQueueFlow(nowMs: Long = System.currentTimeMillis()): Flow<List<AyahProgressEntity>> =
     progressDao.getDueRevisionQueue(nowMs)
@@ -88,9 +89,30 @@ class QuranRepository(
     // Roll daily counters when date changes
     rollDailyStatsIfNeeded(settings)
 
+    // Backfill lifetime repetition history once when upgrading from versions without daily_history
+    backfillLegacyHistoryIfEmpty()
+
     // Prefetch only Surah 1, 2, and current surah if missing locally
     val currentSurah = QuranSurahDirectory.surahs.lastOrNull { it.startAyahGlobalId <= settings.currentAyahId }?.number ?: 1
     prefetchSurahs(setOf(1, 2, currentSurah))
+  }
+
+  private suspend fun backfillLegacyHistoryIfEmpty(nowMs: Long = System.currentTimeMillis()) {
+    val existingHistory = progressDao.getAllDailyHistorySync()
+    if (existingHistory.isNotEmpty()) return
+    val legacyTotalReps = progressDao.getTotalProgressRepetitionsSync()
+    if (legacyTotalReps <= 0) return
+    val progressRows = progressDao.getAllProgressSync()
+    val latestTs = progressRows.maxOfOrNull { it.lastReviewedTimestamp } ?: 0L
+    val dateKey = SpacedRepetitionScheduler.todayDateKey(if (latestTs > 0L) latestTs else nowMs)
+    progressDao.upsertDailyHistory(
+      DailyHistoryEntity(
+        dateKey = dateKey,
+        newAyahsCount = 0,
+        reviewedAyahsCount = 0,
+        totalRepetitions = legacyTotalReps
+      )
+    )
   }
 
   private suspend fun rollDailyStatsIfNeeded(settings: UserSettingsEntity, nowMs: Long = System.currentTimeMillis()): UserSettingsEntity {
@@ -191,12 +213,17 @@ class QuranRepository(
     val settings = settingsDao.getSettingsSync()
     val jumpStep = settings?.verseJumpStep?.coerceAtLeast(1) ?: 1
     val versesCount = settings?.versesCount?.coerceIn(1, 10) ?: 1
+    // Only mark the ayahs exiting the window so rolling overlap (jumpStep < versesCount)
+    // does not prematurely complete or increment the next passage's repetition counter.
+    val completedCountInBlock = minOf(jumpStep, versesCount)
+    val completedIds = (0 until completedCountInBlock)
+      .map { (currentAyahId + it).coerceAtMost(6236) }
+      .distinct()
 
     var newlyCompleted = 0
     var reviewed = 0
 
-    for (i in 0 until versesCount) {
-      val aId = (currentAyahId + i).coerceAtMost(6236)
+    for (aId in completedIds) {
       val existing = progressDao.getProgressSync(aId) ?: AyahProgressEntity(ayahId = aId)
       val wasCompleted = existing.isCompleted
       val schedule = SpacedRepetitionScheduler.computeNext(existing, quality, now)
@@ -215,7 +242,7 @@ class QuranRepository(
       if (!wasCompleted && schedule.isCompleted) newlyCompleted++ else reviewed++
     }
 
-    incrementDailyStats(newlyCompleted, reviewed, versesCount, now)
+    incrementDailyStats(newlyCompleted, reviewed, completedIds.size, now)
 
     val nextAyahId = (currentAyahId + jumpStep).coerceAtMost(6236)
     settingsDao.updateCurrentAyahId(nextAyahId)
@@ -262,17 +289,26 @@ class QuranRepository(
     newBookmarked
   }
 
-  suspend fun repeatAyah(currentAyahId: Int) = withContext(Dispatchers.IO) {
-    val now = System.currentTimeMillis()
-    val existing = progressDao.getProgressSync(currentAyahId) ?: AyahProgressEntity(ayahId = currentAyahId)
-    progressDao.upsert(
-      existing.copy(
-        repetitionCount = existing.repetitionCount + 1,
-        lastReviewedTimestamp = now
+  /**
+   * Records a single memorization repetition for the active ayah or passage without marking
+   * any verse completed or reviewed, and without advancing to the next ayah.
+   */
+  suspend fun repeatPassage(ayahIds: List<Int>, nowMs: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
+    val uniqueIds = ayahIds.distinct()
+    if (uniqueIds.isEmpty()) return@withContext
+    for (id in uniqueIds) {
+      val existing = progressDao.getProgressSync(id) ?: AyahProgressEntity(ayahId = id)
+      progressDao.upsert(
+        existing.copy(
+          repetitionCount = existing.repetitionCount + 1,
+          lastReviewedTimestamp = nowMs
+        )
       )
-    )
-    incrementDailyStats(0, 1, 1, now)
+    }
+    incrementDailyStats(newAyahDelta = 0, reviewedDelta = 0, repetitionDelta = 1, nowMs = nowMs)
   }
+
+  suspend fun repeatAyah(currentAyahId: Int) = repeatPassage(listOf(currentAyahId))
 
   suspend fun setAyahRepetitionCount(ayahId: Int, count: Int) = withContext(Dispatchers.IO) {
     val existing = progressDao.getProgressSync(ayahId) ?: AyahProgressEntity(ayahId = ayahId)
@@ -309,9 +345,14 @@ class QuranRepository(
     progressDao.getAllProgressSync()
   }
 
+  suspend fun getAllDailyHistorySync(): List<DailyHistoryEntity> = withContext(Dispatchers.IO) {
+    progressDao.getAllDailyHistorySync()
+  }
+
   suspend fun restoreBackup(backup: ValidatedBackup) = withContext(Dispatchers.IO) {
     settingsDao.saveSettings(backup.settings)
     progressDao.clearAll()
+    progressDao.clearDailyHistory()
     quranDao.clearLegacyProgressColumns()
 
     val entities = mutableListOf<AyahProgressEntity>()
@@ -338,6 +379,44 @@ class QuranRepository(
     if (entities.isNotEmpty()) {
       progressDao.upsertAll(entities)
     }
+
+    val today = SpacedRepetitionScheduler.todayDateKey()
+    if (backup.hasDailyHistoryField) {
+      val historyEntities = backup.dailyHistory.map {
+        DailyHistoryEntity(
+          dateKey = it.dateKey,
+          newAyahsCount = it.newAyahsCount,
+          reviewedAyahsCount = it.reviewedAyahsCount,
+          totalRepetitions = it.totalRepetitions
+        )
+      }
+      if (historyEntities.isNotEmpty()) {
+        progressDao.upsertAllDailyHistory(historyEntities)
+      }
+      val todayRow = historyEntities.firstOrNull { it.dateKey == today }
+      settingsDao.updateDailyCounters(
+        todayRow?.newAyahsCount ?: 0,
+        todayRow?.reviewedAyahsCount ?: 0,
+        today
+      )
+    } else {
+      // Preserve historical repetition totals when importing legacy v1/v2 backups
+      val legacyTotalReps = entities.sumOf { it.repetitionCount.coerceAtLeast(0) }
+      if (legacyTotalReps > 0) {
+        val latestTs = entities.maxOfOrNull { it.lastReviewedTimestamp } ?: 0L
+        val dateKey = SpacedRepetitionScheduler.todayDateKey(if (latestTs > 0L) latestTs else System.currentTimeMillis())
+        progressDao.upsertDailyHistory(
+          DailyHistoryEntity(
+            dateKey = dateKey,
+            newAyahsCount = 0,
+            reviewedAyahsCount = 0,
+            totalRepetitions = legacyTotalReps
+          )
+        )
+      }
+      settingsDao.updateDailyCounters(0, 0, today)
+    }
+
     audioCacheManager.evictIfOverLimit(backup.settings.cacheLimitMb)
   }
 

@@ -19,12 +19,16 @@ import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.OfflineDownloadProgress
 import com.example.data.repository.QuranRepository
 import com.example.diagnostics.AppLogger
+import com.example.memorization.DifficultyBreakdown
 import com.example.memorization.MemorizationMode
+import com.example.memorization.MemorizationStatsCalculator
 import com.example.memorization.ReviewQuality
 import com.example.memorization.SimilarVerseFinder
 import com.example.service.UnlockMonitorService
 import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX
 import com.example.ui.text.sanitizeLinkingColorHex
+import com.example.ui.text.sanitizePersonalHighlightColorHex
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,8 +45,14 @@ data class QuranUiState(
   val arabicLineSpacing: Float = ThemePreferences.DEFAULT_ARABIC_LINE_SPACING,
   val highlightLinkingWords: Boolean = false,
   val linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
+  val personalHighlightsEnabled: Boolean = true,
+  val personalHighlightColorHex: String = DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX,
+  val personalWordHighlights: Map<String, String> = emptyMap(),
   val completedCount: Int = 0,
   val totalRepetitions: Int = 0,
+  val currentStreakDays: Int = 0,
+  val bestStreakDays: Int = 0,
+  val difficultyBreakdown: DifficultyBreakdown = DifficultyBreakdown(),
   val selectedSurahAyahs: List<AyahEntity> = emptyList(),
   val selectedSurahNumber: Int = 1,
   val audioState: AudioPlayerState = AudioPlayerState(),
@@ -54,6 +64,7 @@ data class QuranUiState(
   val bookmarkedAyahIds: Set<Int> = emptySet(),
   val dueReviewAyahIds: List<Int> = emptyList(),
   val recentDailyHistory: List<DailyHistoryEntity> = emptyList(),
+  val allDailyHistory: List<DailyHistoryEntity> = emptyList(),
   val similarVerses: List<SimilarVerseFinder.SimilarVerseMatch> = emptyList(),
   val nextVerseHint: AyahEntity? = null,
   val isSurahDownloading: Boolean = false,
@@ -126,10 +137,14 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       repository.allProgressFlow.collect { progressList ->
         val map = progressList.associateBy { it.ayahId }
         val bookmarks = progressList.filter { it.isBookmarked }.map { it.ayahId }.toSet()
-        _uiState.update {
-          it.copy(
+        _uiState.update { state ->
+          val stats = MemorizationStatsCalculator.compute(progressList, state.allDailyHistory)
+          state.copy(
             progressByAyahId = map,
-            bookmarkedAyahIds = bookmarks
+            bookmarkedAyahIds = bookmarks,
+            currentStreakDays = stats.currentStreakDays,
+            bestStreakDays = stats.bestStreakDays,
+            difficultyBreakdown = stats.difficultyBreakdown
           )
         }
       }
@@ -144,6 +159,20 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       repository.recentDailyHistoryFlow.collect { history ->
         _uiState.update { it.copy(recentDailyHistory = history) }
+      }
+    }
+
+    viewModelScope.launch {
+      repository.allDailyHistoryFlow.collect { allHistory ->
+        _uiState.update { state ->
+          val stats = MemorizationStatsCalculator.compute(state.progressByAyahId.values.toList(), allHistory)
+          state.copy(
+            allDailyHistory = allHistory,
+            currentStreakDays = stats.currentStreakDays,
+            bestStreakDays = stats.bestStreakDays,
+            difficultyBreakdown = stats.difficultyBreakdown
+          )
+        }
       }
     }
 
@@ -174,6 +203,24 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       themePreferences.linkingWordsColorHexFlow.collect { hex ->
         _uiState.update { it.copy(linkingWordsColorHex = sanitizeLinkingColorHex(hex)) }
+      }
+    }
+
+    viewModelScope.launch {
+      themePreferences.personalHighlightsEnabledFlow.collect { enabled ->
+        _uiState.update { it.copy(personalHighlightsEnabled = enabled) }
+      }
+    }
+
+    viewModelScope.launch {
+      themePreferences.personalHighlightColorHexFlow.collect { hex ->
+        _uiState.update { it.copy(personalHighlightColorHex = sanitizePersonalHighlightColorHex(hex)) }
+      }
+    }
+
+    viewModelScope.launch {
+      themePreferences.personalWordHighlightsFlow.collect { map ->
+        _uiState.update { it.copy(personalWordHighlights = map) }
       }
     }
 
@@ -250,6 +297,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       val first = nextAyahs.firstOrNull()
       _uiState.update {
         it.copy(
+          settings = it.settings.copy(currentAyahId = nextId),
           currentAyah = first,
           currentAyahs = nextAyahs
         )
@@ -331,9 +379,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       val state = uiState.value
       val ayahs = if (state.currentAyahs.isNotEmpty()) state.currentAyahs else listOfNotNull(state.currentAyah)
-      for (a in ayahs) {
-        repository.repeatAyah(a.id)
-      }
+      repository.repeatPassage(ayahs.map { it.id })
       val count = state.settings.versesCount.coerceIn(1, 10)
       val updatedAyahs = repository.getAyahsBlock(state.settings.currentAyahId, count)
       _uiState.update {
@@ -519,10 +565,40 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch { themePreferences.setLinkingWordsColorHex(sanitizeLinkingColorHex(hex)) }
   }
 
+  fun setPersonalHighlightsEnabled(enabled: Boolean) {
+    viewModelScope.launch { themePreferences.setPersonalHighlightsEnabled(enabled) }
+  }
+
+  fun setPersonalHighlightColorHex(hex: String) {
+    viewModelScope.launch { themePreferences.setPersonalHighlightColorHex(sanitizePersonalHighlightColorHex(hex)) }
+  }
+
+  fun setPersonalWordHighlight(
+    surahNumber: Int,
+    ayahNumberInSurah: Int,
+    wordIndex: Int,
+    colorHex: String
+  ) {
+    viewModelScope.launch {
+      themePreferences.setPersonalWordHighlight(surahNumber, ayahNumberInSurah, wordIndex, colorHex)
+    }
+  }
+
+  fun removePersonalWordHighlight(
+    surahNumber: Int,
+    ayahNumberInSurah: Int,
+    wordIndex: Int
+  ) {
+    viewModelScope.launch {
+      themePreferences.removePersonalWordHighlight(surahNumber, ayahNumberInSurah, wordIndex)
+    }
+  }
+
   suspend fun exportBackupJson(): String {
     val state = uiState.value
     val allAyahs = repository.getAllAyahsSync()
     val allProgress = repository.getAllProgressSync()
+    val allHistory = repository.getAllDailyHistorySync()
     return BackupManager.exportToJson(
       settings = state.settings,
       themeMode = state.themeMode,
@@ -530,7 +606,11 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
       allAyahs = allAyahs,
       highlightLinkingWords = state.highlightLinkingWords,
       linkingWordsColorHex = state.linkingWordsColorHex,
-      progressEntities = allProgress
+      progressEntities = allProgress,
+      dailyHistoryEntities = allHistory,
+      personalHighlightsEnabled = state.personalHighlightsEnabled,
+      personalHighlightColorHex = state.personalHighlightColorHex,
+      personalWordHighlights = state.personalWordHighlights
     )
   }
 
@@ -544,6 +624,9 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
           themePreferences.setRepeatSingleVerseAudio(backup.repeatSingleVerseAudio)
           themePreferences.setHighlightLinkingWords(backup.highlightLinkingWords)
           themePreferences.setLinkingWordsColorHex(backup.linkingWordsColorHex)
+          themePreferences.setPersonalHighlightsEnabled(backup.personalHighlightsEnabled)
+          themePreferences.setPersonalHighlightColorHex(backup.personalHighlightColorHex)
+          themePreferences.replacePersonalWordHighlights(backup.personalWordHighlights)
           audioPlayer.setRepeatSingleVerse(backup.repeatSingleVerseAudio)
           audioPlayer.setPauseBetweenVersesSeconds(backup.settings.recitationPauseSeconds)
           audioPlayer.setBlockRepeatCount(backup.settings.blockRepeatCount)
@@ -556,6 +639,9 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
               themeMode = backup.themeMode,
               highlightLinkingWords = backup.highlightLinkingWords,
               linkingWordsColorHex = backup.linkingWordsColorHex,
+              personalHighlightsEnabled = backup.personalHighlightsEnabled,
+              personalHighlightColorHex = backup.personalHighlightColorHex,
+              personalWordHighlights = backup.personalWordHighlights,
               userMessage = "Backup restored (${backup.progress.size} progress entries)"
             )
           }
@@ -586,6 +672,9 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
           themeMode = AppThemeMode.LIGHT,
           highlightLinkingWords = false,
           linkingWordsColorHex = DEFAULT_LINKING_WORDS_COLOR_HEX,
+          personalHighlightsEnabled = true,
+          personalHighlightColorHex = DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX,
+          personalWordHighlights = emptyMap(),
           userMessage = "All local user data and cache cleared"
         )
       }

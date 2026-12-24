@@ -20,8 +20,20 @@ import com.example.memorization.QuietHoursEvaluator
 import com.example.memorization.ReviewQuality
 import com.example.memorization.SimilarVerseFinder
 import com.example.memorization.SpacedRepetitionScheduler
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.buildAnnotatedString
+import com.example.data.local.DailyHistoryEntity
+import com.example.data.preferences.ThemePreferences
+import com.example.memorization.MemorizationStatsCalculator
 import com.example.ui.screens.pickFirstWordRecallHiddenKeys
 import com.example.ui.screens.pickRandomOccludedWords
+import com.example.ui.text.DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX
+import com.example.ui.text.appendArabicTokenWithHighlighting
+import com.example.ui.text.personalWordHighlightKey
+import com.example.ui.text.resolveLinkingColor
+import com.example.ui.text.resolvePersonalHighlightColor
+import com.example.ui.text.sanitizePersonalHighlightColorHex
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -264,7 +276,7 @@ class AuditRegressionTest {
     val resultV2 = BackupManager.parseAndValidate(jsonV2)
     assertTrue(resultV2 is BackupImportResult.Success)
     val parsed = (resultV2 as BackupImportResult.Success).backup
-    assertEquals(2, parsed.schemaVersion)
+    assertEquals(3, parsed.schemaVersion)
     assertEquals(250, parsed.settings.cacheLimitMb)
     assertEquals(4, parsed.settings.recitationPauseSeconds)
     assertEquals(3, parsed.settings.blockRepeatCount)
@@ -336,6 +348,262 @@ class AuditRegressionTest {
 
       val next = repo.evaluateAndConsumeUnlockTrigger(nowMs = baseTime + 4_000L, minuteOfDay = 12 * 60)
       assertTrue("Unlock after debounce window must trigger when cooldown is 0", next.shouldTrigger)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `repeat passage increments repetition once without marking completed or reviewed`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QuranDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      db.settingsDao().saveSettings(UserSettingsEntity(currentAyahId = 1, versesCount = 2, verseJumpStep = 2))
+      db.quranDao().insertAyahsIgnoreConflict(listOf(sampleAyah(1, "أية"), sampleAyah(2, "ثانية")))
+      val repo = QuranRepository(
+        quranDao = db.quranDao(),
+        progressDao = db.ayahProgressDao(),
+        settingsDao = db.settingsDao(),
+        audioCacheManager = AudioCacheManager(context)
+      )
+
+      repo.repeatPassage(listOf(1, 2))
+
+      val p1 = db.ayahProgressDao().getProgressSync(1)!!
+      val p2 = db.ayahProgressDao().getProgressSync(2)!!
+      assertEquals(1, p1.repetitionCount)
+      assertEquals(1, p2.repetitionCount)
+      assertFalse(p1.isCompleted)
+      assertFalse(p2.isCompleted)
+
+      val today = SpacedRepetitionScheduler.todayDateKey()
+      val history = db.ayahProgressDao().getDailyHistorySync(today)!!
+      assertEquals("Repeat must NOT count as new completion", 0, history.newAyahsCount)
+      assertEquals("Repeat must NOT count as reviewed ayah", 0, history.reviewedAyahsCount)
+      assertEquals("One Repeat press on a 2-verse block counts as 1 repetition", 1, history.totalRepetitions)
+      assertEquals("Current ayah must not advance on Repeat", 1, db.settingsDao().getSettingsSync()!!.currentAyahId)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `done saves progress once initializes unseen next ayah at zero and preserves historical total on reset`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QuranDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      db.settingsDao().saveSettings(UserSettingsEntity(currentAyahId = 1, versesCount = 1, verseJumpStep = 1, repeatCountGoal = 5))
+      db.quranDao().insertAyahsIgnoreConflict(listOf(sampleAyah(1, "أولى"), sampleAyah(2, "ثانية")))
+      val repo = QuranRepository(
+        quranDao = db.quranDao(),
+        progressDao = db.ayahProgressDao(),
+        settingsDao = db.settingsDao(),
+        audioCacheManager = AudioCacheManager(context)
+      )
+
+      repo.repeatAyah(1)
+      repo.repeatAyah(1)
+      val nextId = repo.markDoneAndAdvance(1, ReviewQuality.GOOD)
+      assertEquals(2, nextId)
+
+      val completed = db.ayahProgressDao().getProgressSync(1)!!
+      assertTrue(completed.isCompleted)
+      assertEquals(3, completed.repetitionCount)
+      assertEquals(0, completed.difficultyLevel)
+
+      val nextBlock = repo.getAyahsBlock(nextId, 1)
+      assertEquals("Next unseen ayah must start at 0 repetitions", 0, nextBlock.first().repetitionCount)
+      assertEquals("Goal must remain unchanged", 5, db.settingsDao().getSettingsSync()!!.repeatCountGoal)
+
+      val totalBeforeReset = repo.totalRepetitionsCount.first()
+      assertEquals("2 repeats + 1 done = 3 historical repetitions", 3, totalBeforeReset)
+
+      // Reset current ayah repetition counter — historical stats must remain intact
+      repo.setAyahRepetitionCount(1, 0)
+      assertEquals(0, db.ayahProgressDao().getProgressSync(1)!!.repetitionCount)
+      assertEquals("Resetting counter must not erase historical repetitions", 3, repo.totalRepetitionsCount.first())
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `done with rolling overlap does not prematurely complete or bump next passage counter`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QuranDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      db.settingsDao().saveSettings(UserSettingsEntity(currentAyahId = 1, versesCount = 3, verseJumpStep = 1))
+      db.quranDao().insertAyahsIgnoreConflict(
+        listOf(sampleAyah(1, "أ"), sampleAyah(2, "ب"), sampleAyah(3, "ج"), sampleAyah(4, "د"))
+      )
+      val repo = QuranRepository(
+        quranDao = db.quranDao(),
+        progressDao = db.ayahProgressDao(),
+        settingsDao = db.settingsDao(),
+        audioCacheManager = AudioCacheManager(context)
+      )
+
+      val nextId = repo.markDoneAndAdvance(1, ReviewQuality.GOOD)
+      assertEquals(2, nextId)
+      assertTrue(db.ayahProgressDao().getProgressSync(1)!!.isCompleted)
+      assertEquals(1, db.ayahProgressDao().getProgressSync(1)!!.repetitionCount)
+
+      val nextAyah2 = repo.getAyahsBlock(2, 3).first()
+      assertEquals("Ayah 2 must start at its own count (0)", 0, nextAyah2.repetitionCount)
+      assertFalse("Ayah 2 must not be prematurely marked completed", nextAyah2.isCompleted)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `streaks and difficulty ratings calculate accurately across date changes and gaps`() {
+    val history = listOf(
+      DailyHistoryEntity("2026-12-24", newAyahsCount = 1, reviewedAyahsCount = 0, totalRepetitions = 3),
+      DailyHistoryEntity("2026-12-23", newAyahsCount = 0, reviewedAyahsCount = 2, totalRepetitions = 4),
+      DailyHistoryEntity("2026-12-22", newAyahsCount = 1, reviewedAyahsCount = 1, totalRepetitions = 2),
+      // Gap on 2026-12-21
+      DailyHistoryEntity("2026-12-20", newAyahsCount = 1, reviewedAyahsCount = 0, totalRepetitions = 1),
+      DailyHistoryEntity("2026-12-19", newAyahsCount = 1, reviewedAyahsCount = 0, totalRepetitions = 1),
+      DailyHistoryEntity("2026-12-18", newAyahsCount = 1, reviewedAyahsCount = 0, totalRepetitions = 1),
+      DailyHistoryEntity("2026-12-17", newAyahsCount = 1, reviewedAyahsCount = 0, totalRepetitions = 1)
+    )
+    val progress = listOf(
+      AyahProgressEntity(ayahId = 1, isCompleted = true, difficultyLevel = 0),
+      AyahProgressEntity(ayahId = 2, isCompleted = true, difficultyLevel = 1),
+      AyahProgressEntity(ayahId = 3, isCompleted = false, repetitionCount = 1, difficultyLevel = 2)
+    )
+
+    val stats = MemorizationStatsCalculator.compute(progress, history, todayKey = "2026-12-24")
+    assertEquals(3, stats.currentStreakDays)
+    assertEquals(4, stats.bestStreakDays)
+    assertEquals(13, stats.totalHistoricalRepetitions)
+    assertEquals(1, stats.difficultyBreakdown.againCount)
+    assertEquals(1, stats.difficultyBreakdown.hardCount)
+    assertEquals(1, stats.difficultyBreakdown.masteredCount)
+
+    // Still preserves streak when today has no activity yet (anchored to yesterday)
+    val yesterdayAnchor = MemorizationStatsCalculator.compute(progress, history, todayKey = "2026-12-25")
+    assertEquals(3, yesterdayAnchor.currentStreakDays)
+
+    // Breaks streak after a full missed day
+    val broken = MemorizationStatsCalculator.compute(progress, history, todayKey = "2026-12-26")
+    assertEquals(0, broken.currentStreakDays)
+    assertEquals(4, broken.bestStreakDays)
+  }
+
+  @Test
+  fun `personal word highlights persist keys prioritize over linking words and preserve text`() {
+    assertEquals("FFB74D", DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX)
+    assertEquals("FFB74D", sanitizePersonalHighlightColorHex("BAD"))
+    assertEquals("2:34:0", personalWordHighlightKey(2, 34, 0))
+
+    val encoded = ThemePreferences.encodePersonalHighlights(
+      mapOf(
+        "2:34:0" to "ffb74d",
+        "bad-key" to "EF5350",
+        "999:1:0" to "EF5350",
+        "1:1:2" to "4DD0E1"
+      )
+    )
+    val decoded = ThemePreferences.decodePersonalHighlights(encoded)
+    assertEquals(mapOf("2:34:0" to "FFB74D", "1:1:2" to "4DD0E1"), decoded)
+
+    val linkingColor = resolveLinkingColor("EF5350", onDarkSurface = true)
+    val personalColor = resolvePersonalHighlightColor("FFB74D", onDarkSurface = true)
+    val waqfColor = Color(0xFFFFE082)
+    val token = "وَإِذْۖ"
+    val annotated = buildAnnotatedString {
+      appendArabicTokenWithHighlighting(
+        rawToken = token,
+        highlightLinkingWords = true,
+        linkingColor = linkingColor,
+        waqfColor = waqfColor,
+        personalHighlightColor = personalColor
+      )
+    }
+    assertEquals("Quran text and Waqf mark must remain untouched", token, annotated.text)
+    assertTrue(
+      "Personal highlight color must override automatic linking color",
+      annotated.spanStyles.any { it.item.color == personalColor }
+    )
+    assertFalse(
+      "Linking color must not appear on a personally highlighted word",
+      annotated.spanStyles.any { it.item.color == linkingColor }
+    )
+    assertTrue(
+      "Trailing Waqf mark must retain waqfColor",
+      annotated.spanStyles.any { it.item.color == waqfColor }
+    )
+  }
+
+  @Test
+  fun `backup v3 round trips dailyHistory and personal highlights and restores legacy v2 totals`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QuranDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val exported = BackupManager.exportToJson(
+        settings = UserSettingsEntity(currentAyahId = 2),
+        themeMode = AppThemeMode.DARK,
+        repeatSingleVerseAudio = false,
+        allAyahs = emptyList(),
+        progressEntities = listOf(
+          AyahProgressEntity(ayahId = 1, isCompleted = true, repetitionCount = 4, lastReviewedTimestamp = 1_700_000_000_000L)
+        ),
+        dailyHistoryEntities = listOf(
+          DailyHistoryEntity("2026-12-23", newAyahsCount = 1, reviewedAyahsCount = 2, totalRepetitions = 6),
+          DailyHistoryEntity("2026-12-24", newAyahsCount = 0, reviewedAyahsCount = 1, totalRepetitions = 2)
+        ),
+        personalHighlightsEnabled = false,
+        personalHighlightColorHex = "64B5F6",
+        personalWordHighlights = mapOf("1:1:0" to "FFB74D", "2:255:3" to "4DD0E1")
+      )
+
+      val parsed = BackupManager.parseAndValidate(exported)
+      assertTrue(parsed is BackupImportResult.Success)
+      val backup = (parsed as BackupImportResult.Success).backup
+      assertEquals(3, backup.schemaVersion)
+      assertTrue(backup.hasDailyHistoryField)
+      assertEquals(2, backup.dailyHistory.size)
+      assertFalse(backup.personalHighlightsEnabled)
+      assertEquals("64B5F6", backup.personalHighlightColorHex)
+      assertEquals(mapOf("1:1:0" to "FFB74D", "2:255:3" to "4DD0E1"), backup.personalWordHighlights)
+
+      val repo = QuranRepository(
+        quranDao = db.quranDao(),
+        progressDao = db.ayahProgressDao(),
+        settingsDao = db.settingsDao(),
+        audioCacheManager = AudioCacheManager(context)
+      )
+      repo.restoreBackup(backup)
+      assertEquals(8, repo.totalRepetitionsCount.first())
+
+      // Legacy v2 backup without dailyHistory still preserves total repetitions
+      val legacyV2 = """
+        {
+          "format": "quran_memorizer_backup",
+          "schemaVersion": 2,
+          "preferences": { "themeMode": "LIGHT" },
+          "settings": { "versesCount": 1, "verseJumpStep": 1 },
+          "progress": [{ "id": 1, "isCompleted": true, "repetitionCount": 5, "lastReviewedTimestamp": 1700000000000 }]
+        }
+      """.trimIndent()
+      val legacyParsed = BackupManager.parseAndValidate(legacyV2)
+      assertTrue(legacyParsed is BackupImportResult.Success)
+      val legacyBackup = (legacyParsed as BackupImportResult.Success).backup
+      assertFalse(legacyBackup.hasDailyHistoryField)
+      assertTrue("Legacy backups default personal highlights to enabled", legacyBackup.personalHighlightsEnabled)
+      assertEquals(DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX, legacyBackup.personalHighlightColorHex)
+      repo.restoreBackup(legacyBackup)
+      assertEquals(5, repo.totalRepetitionsCount.first())
     } finally {
       db.close()
     }

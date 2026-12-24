@@ -68,7 +68,9 @@ import com.example.data.model.SurahInfo
 import androidx.compose.ui.graphics.luminance
 import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
 import com.example.ui.text.appendArabicTokenWithHighlighting
+import com.example.ui.text.personalWordHighlightKey
 import com.example.ui.text.resolveLinkingColor
+import com.example.ui.text.resolvePersonalHighlightColor
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import com.example.ui.components.AyahNumberCircle
@@ -86,6 +88,8 @@ fun SurahListScreen(
   isDownloading: Boolean,
   highlightLinkingWords: Boolean = false,
   linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
+  personalHighlightsEnabled: Boolean = true,
+  personalWordHighlights: Map<String, String> = emptyMap(),
   onSelectSurah: (Int) -> Unit,
   onSelectAyahToMemorize: (Int) -> Unit,
   onToggleBookmark: (Int) -> Unit = {},
@@ -119,6 +123,8 @@ fun SurahListScreen(
       isDownloading = isDownloading,
       highlightLinkingWords = highlightLinkingWords,
       linkingWordsColorHex = linkingWordsColorHex,
+      personalHighlightsEnabled = personalHighlightsEnabled,
+      personalWordHighlights = personalWordHighlights,
       onBack = { viewModeSurahNumber = null },
       onSelectAyahToMemorize = onSelectAyahToMemorize,
       onToggleBookmark = onToggleBookmark,
@@ -268,6 +274,8 @@ private fun SurahDetailView(
   isDownloading: Boolean,
   highlightLinkingWords: Boolean,
   linkingWordsColorHex: String,
+  personalHighlightsEnabled: Boolean,
+  personalWordHighlights: Map<String, String>,
   onBack: () -> Unit,
   onSelectAyahToMemorize: (Int) -> Unit,
   onToggleBookmark: (Int) -> Unit,
@@ -476,14 +484,30 @@ private fun SurahDetailView(
                 resolveLinkingColor(linkingWordsColorHex, onDarkSurface = isDarkSurface)
               }
 
-              val annotatedString = remember(cleanText, highlightLinkingWords, linkingColor, inlineId, ayah.ayahNumberInSurah) {
+              val annotatedString = remember(
+                cleanText,
+                highlightLinkingWords,
+                linkingColor,
+                personalHighlightsEnabled,
+                personalWordHighlights,
+                isDarkSurface,
+                inlineId,
+                ayah.surahNumber,
+                ayah.ayahNumberInSurah
+              ) {
                 buildAnnotatedString {
                   val tokens = cleanText.split(Regex("\\s+")).filter { it.isNotBlank() }
                   tokens.forEachIndexed { idx, token ->
+                    val personalColor = if (personalHighlightsEnabled) {
+                      personalWordHighlights[
+                        personalWordHighlightKey(ayah.surahNumber, ayah.ayahNumberInSurah, idx)
+                      ]?.let { resolvePersonalHighlightColor(it, onDarkSurface = isDarkSurface) }
+                    } else null
                     appendArabicTokenWithHighlighting(
                       rawToken = token,
                       highlightLinkingWords = highlightLinkingWords,
-                      linkingColor = linkingColor
+                      linkingColor = linkingColor,
+                      personalHighlightColor = personalColor
                     )
                     if (idx < tokens.lastIndex) append(" ")
                   }

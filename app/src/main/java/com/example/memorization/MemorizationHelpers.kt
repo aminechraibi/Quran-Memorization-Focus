@@ -201,3 +201,103 @@ object SimilarVerseFinder {
       .toList()
   }
 }
+
+data class DifficultyBreakdown(
+  val againCount: Int = 0,
+  val hardCount: Int = 0,
+  val masteredCount: Int = 0
+)
+
+data class MemorizationStats(
+  val currentStreakDays: Int = 0,
+  val bestStreakDays: Int = 0,
+  val totalHistoricalRepetitions: Int = 0,
+  val difficultyBreakdown: DifficultyBreakdown = DifficultyBreakdown()
+)
+
+/**
+ * Pure statistics calculator for streaks, historical repetitions, and difficulty ratings.
+ * Uses calendar-day stepping (isLenient = false) to avoid DST offset issues.
+ */
+object MemorizationStatsCalculator {
+
+  private fun parseDateToDayNumber(dateKey: String): Long? {
+    return try {
+      val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        isLenient = false
+        timeZone = java.util.TimeZone.getTimeZone("UTC")
+      }
+      val date = sdf.parse(dateKey) ?: return null
+      Math.floorDiv(date.time, SpacedRepetitionScheduler.MILLIS_PER_DAY)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun compute(
+    progressList: List<AyahProgressEntity>,
+    dailyHistory: List<com.example.data.local.DailyHistoryEntity>,
+    todayKey: String = SpacedRepetitionScheduler.todayDateKey()
+  ): MemorizationStats {
+    val activeDays = dailyHistory
+      .filter { it.newAyahsCount > 0 || it.reviewedAyahsCount > 0 || it.totalRepetitions > 0 }
+      .mapNotNull { parseDateToDayNumber(it.dateKey) }
+      .toSortedSet()
+
+    val todayDay = parseDateToDayNumber(todayKey)
+    val currentStreak = if (todayDay != null && activeDays.isNotEmpty()) {
+      var anchor = when {
+        todayDay in activeDays -> todayDay
+        (todayDay - 1L) in activeDays -> todayDay - 1L
+        else -> null
+      }
+      var streak = 0
+      while (anchor != null && anchor in activeDays) {
+        streak++
+        anchor -= 1L
+      }
+      streak
+    } else {
+      0
+    }
+
+    var bestStreak = 0
+    var run = 0
+    var prevDay: Long? = null
+    for (day in activeDays) {
+      if (prevDay != null && day == prevDay + 1L) {
+        run++
+      } else {
+        run = 1
+      }
+      if (run > bestStreak) bestStreak = run
+      prevDay = day
+    }
+
+    val totalHistoricalReps = dailyHistory.sumOf { it.totalRepetitions.coerceAtLeast(0) }
+
+    var againCount = 0
+    var hardCount = 0
+    var masteredCount = 0
+    progressList.forEach { p ->
+      val hasActivity = p.isCompleted || p.repetitionCount > 0 || p.lastReviewedTimestamp > 0L || p.isBookmarked
+      if (!hasActivity) return@forEach
+      when {
+        p.difficultyLevel >= 2 -> againCount++
+        p.difficultyLevel == 1 -> hardCount++
+        p.isCompleted -> masteredCount++
+      }
+    }
+
+    return MemorizationStats(
+      currentStreakDays = currentStreak,
+      bestStreakDays = bestStreak,
+      totalHistoricalRepetitions = totalHistoricalReps,
+      difficultyBreakdown = DifficultyBreakdown(
+        againCount = againCount,
+        hardCount = hardCount,
+        masteredCount = masteredCount
+      )
+    )
+  }
+}

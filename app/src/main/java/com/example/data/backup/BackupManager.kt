@@ -3,10 +3,14 @@ package com.example.data.backup
 import com.example.audio.AudioCacheManager
 import com.example.data.local.AyahEntity
 import com.example.data.local.AyahProgressEntity
+import com.example.data.local.DailyHistoryEntity
 import com.example.data.local.UserSettingsEntity
 import com.example.data.preferences.AppThemeMode
+import com.example.data.preferences.ThemePreferences
 import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX
 import com.example.ui.text.sanitizeLinkingColorHex
+import com.example.ui.text.sanitizePersonalHighlightColorHex
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -23,14 +27,26 @@ data class BackupAyahProgress(
   val difficultyLevel: Int = 0
 )
 
+data class BackupDailyHistory(
+  val dateKey: String,
+  val newAyahsCount: Int,
+  val reviewedAyahsCount: Int,
+  val totalRepetitions: Int
+)
+
 data class ValidatedBackup(
   val schemaVersion: Int,
   val themeMode: AppThemeMode,
   val repeatSingleVerseAudio: Boolean,
   val highlightLinkingWords: Boolean = false,
   val linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
+  val personalHighlightsEnabled: Boolean = true,
+  val personalHighlightColorHex: String = DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX,
+  val personalWordHighlights: Map<String, String> = emptyMap(),
   val settings: UserSettingsEntity,
-  val progress: List<BackupAyahProgress>
+  val progress: List<BackupAyahProgress>,
+  val dailyHistory: List<BackupDailyHistory> = emptyList(),
+  val hasDailyHistoryField: Boolean = false
 )
 
 sealed class BackupImportResult {
@@ -40,12 +56,14 @@ sealed class BackupImportResult {
 
 /**
  * Credential-free JSON backup/restore serializer & validator.
- * Exports schemaVersion = 2 while remaining 100% backward compatible with schemaVersion = 1 backups.
+ * Exports schemaVersion = 3 while remaining 100% backward compatible with v1 and v2 backups.
  */
 object BackupManager {
 
-  const val SCHEMA_VERSION = 2
+  const val SCHEMA_VERSION = 3
   const val MAX_BACKUP_BYTES = 4 * 1024 * 1024 // 4 MB sanity limit
+
+  private val DATE_KEY_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
   private val ALLOWED_RECITERS = setOf(
     "Husary_128kbps",
@@ -62,7 +80,11 @@ object BackupManager {
     allAyahs: List<AyahEntity>,
     highlightLinkingWords: Boolean = false,
     linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
-    progressEntities: List<AyahProgressEntity> = emptyList()
+    progressEntities: List<AyahProgressEntity> = emptyList(),
+    dailyHistoryEntities: List<DailyHistoryEntity> = emptyList(),
+    personalHighlightsEnabled: Boolean = true,
+    personalHighlightColorHex: String = DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX,
+    personalWordHighlights: Map<String, String> = emptyMap()
   ): String {
     val root = JSONObject().apply {
       put("format", "quran_memorizer_backup")
@@ -74,7 +96,15 @@ object BackupManager {
         put("repeatSingleVerseAudio", repeatSingleVerseAudio)
         put("highlightLinkingWords", highlightLinkingWords)
         put("linkingWordsColorHex", sanitizeLinkingColorHex(linkingWordsColorHex))
+        put("personalHighlightsEnabled", personalHighlightsEnabled)
+        put("personalHighlightColorHex", sanitizePersonalHighlightColorHex(personalHighlightColorHex))
       })
+
+      val personalHighlightsObj = JSONObject()
+      ThemePreferences.sanitizePersonalHighlightsMap(personalWordHighlights).forEach { (key, hex) ->
+        personalHighlightsObj.put(key, hex)
+      }
+      put("personalWordHighlights", personalHighlightsObj)
 
       put("settings", JSONObject().apply {
         put("currentAyahId", settings.currentAyahId.coerceIn(1, 6236))
@@ -135,6 +165,21 @@ object BackupManager {
           }
       }
       put("progress", progressArray)
+
+      val historyArray = JSONArray()
+      dailyHistoryEntities
+        .filter { DATE_KEY_REGEX.matches(it.dateKey) }
+        .forEach { h ->
+          historyArray.put(
+            JSONObject().apply {
+              put("dateKey", h.dateKey)
+              put("newAyahsCount", h.newAyahsCount.coerceAtLeast(0))
+              put("reviewedAyahsCount", h.reviewedAyahsCount.coerceAtLeast(0))
+              put("totalRepetitions", h.totalRepetitions.coerceAtLeast(0))
+            }
+          )
+        }
+      put("dailyHistory", historyArray)
     }
 
     return root.toString(2)
@@ -167,6 +212,23 @@ object BackupManager {
       val linkingColorHex = sanitizeLinkingColorHex(
         prefsObj?.optString("linkingWordsColorHex", DEFAULT_LINKING_WORDS_COLOR_HEX)
       )
+      val personalHighlightsEnabled = prefsObj?.optBoolean("personalHighlightsEnabled", true) ?: true
+      val personalHighlightColorHex = sanitizePersonalHighlightColorHex(
+        prefsObj?.optString("personalHighlightColorHex", DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX)
+      )
+
+      val personalHighlightsObj = root.optJSONObject("personalWordHighlights")
+      val personalHighlightsMap = linkedMapOf<String, String>()
+      if (personalHighlightsObj != null) {
+        val keys = personalHighlightsObj.keys()
+        while (keys.hasNext()) {
+          val key = keys.next()
+          val hex = personalHighlightsObj.optString(key, "")
+          if (ThemePreferences.isValidPersonalHighlightKey(key) && hex.isNotBlank()) {
+            personalHighlightsMap[key] = sanitizePersonalHighlightColorHex(hex)
+          }
+        }
+      }
 
       val settingsObj = root.optJSONObject("settings")
         ?: return BackupImportResult.Error("Backup is missing settings data.")
@@ -237,6 +299,27 @@ object BackupManager {
         }
       }
 
+      val hasDailyHistory = root.has("dailyHistory")
+      val historyList = mutableListOf<BackupDailyHistory>()
+      val historyArray = root.optJSONArray("dailyHistory")
+      if (historyArray != null) {
+        val maxEntries = 3650
+        val count = minOf(historyArray.length(), maxEntries)
+        for (i in 0 until count) {
+          val item = historyArray.optJSONObject(i) ?: continue
+          val dateKey = item.optString("dateKey", "")
+          if (!DATE_KEY_REGEX.matches(dateKey)) continue
+          historyList.add(
+            BackupDailyHistory(
+              dateKey = dateKey,
+              newAyahsCount = item.optInt("newAyahsCount", 0).coerceAtLeast(0),
+              reviewedAyahsCount = item.optInt("reviewedAyahsCount", 0).coerceAtLeast(0),
+              totalRepetitions = item.optInt("totalRepetitions", 0).coerceAtLeast(0)
+            )
+          )
+        }
+      }
+
       BackupImportResult.Success(
         ValidatedBackup(
           schemaVersion = schemaVersion,
@@ -244,8 +327,13 @@ object BackupManager {
           repeatSingleVerseAudio = repeatSingle,
           highlightLinkingWords = highlightLinking,
           linkingWordsColorHex = linkingColorHex,
+          personalHighlightsEnabled = personalHighlightsEnabled,
+          personalHighlightColorHex = personalHighlightColorHex,
+          personalWordHighlights = personalHighlightsMap,
           settings = settings,
-          progress = progressList
+          progress = progressList,
+          dailyHistory = historyList,
+          hasDailyHistoryField = hasDailyHistory
         )
       )
     } catch (e: Exception) {

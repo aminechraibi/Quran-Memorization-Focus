@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -40,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -65,14 +68,20 @@ import com.example.ui.components.DisplayOptionsDialog
 import com.example.ui.components.MemorizationToolbar
 import com.example.ui.components.MemorizeBottomActions
 import com.example.ui.components.MemorizeHeader
+import com.example.ui.components.PersonalHighlightDialog
+import com.example.ui.components.PersonalHighlightTarget
 import com.example.ui.components.RecallExercisesDialog
 import com.example.ui.components.RepetitionAdjustDialog
 import com.example.ui.components.SnoozeSkipDialog
 import com.example.ui.components.VerseNavigationRow
 import com.example.ui.components.rememberMemorizePalette
 import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX
 import com.example.ui.text.appendArabicTokenWithHighlighting
+import com.example.ui.text.personalWordHighlightKey
 import com.example.ui.text.resolveLinkingColor
+import com.example.ui.text.resolvePersonalHighlightColor
+import com.example.ui.text.sanitizePersonalHighlightColorHex
 import com.example.ui.theme.EmeraldDark
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -190,6 +199,11 @@ fun MemorizeUnlockScreen(
   similarVerses: List<SimilarVerseFinder.SimilarVerseMatch> = emptyList(),
   highlightLinkingWords: Boolean = false,
   linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
+  personalHighlightsEnabled: Boolean = true,
+  personalHighlightColorHex: String = DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX,
+  personalWordHighlights: Map<String, String> = emptyMap(),
+  onSetPersonalWordHighlight: (surahNumber: Int, ayahNumberInSurah: Int, wordIndex: Int, colorHex: String) -> Unit = { _, _, _, _ -> },
+  onRemovePersonalWordHighlight: (surahNumber: Int, ayahNumberInSurah: Int, wordIndex: Int) -> Unit = { _, _, _ -> },
   onFontSizeChanged: (Int) -> Unit = {},
   onLineSpacingChanged: (Float) -> Unit = {},
   onWordHidePercentChanged: (Int) -> Unit = {},
@@ -245,6 +259,9 @@ fun MemorizeUnlockScreen(
   var showDisplayOptionsDialog by remember { mutableStateOf(false) }
   var showSnoozeSkipDialog by remember { mutableStateOf(false) }
   var showExercisesDialog by remember { mutableStateOf(false) }
+  var highlightTarget by remember { mutableStateOf<PersonalHighlightTarget?>(null) }
+  var highlightSelectedHex by remember { mutableStateOf(sanitizePersonalHighlightColorHex(personalHighlightColorHex)) }
+  var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
   val hiddenWordKeys = remember(hiddenKeysSerialized) {
     if (hiddenKeysSerialized.isBlank()) emptySet()
@@ -449,7 +466,7 @@ fun MemorizeUnlockScreen(
               if (palette.isDark) EmeraldDark else palette.accentSubtle
             }
 
-            val (annotatedString, inlineContentMap) = remember(
+            val (annotatedString, inlineContentMap, visibleWordRanges) = remember(
               displayAyahs,
               effectiveOcclusionActive,
               hiddenWordKeys,
@@ -457,6 +474,9 @@ fun MemorizeUnlockScreen(
               safeLineSpacing,
               highlightLinkingWords,
               linkingColor,
+              personalHighlightsEnabled,
+              personalWordHighlights,
+              palette.isDark,
               palette.waqfColor,
               palette.accent,
               palette.accentSubtle,
@@ -464,6 +484,7 @@ fun MemorizeUnlockScreen(
               density
             ) {
               val contentMap = mutableMapOf<String, InlineTextContent>()
+              val wordRanges = mutableListOf<VisibleWordRange>()
               val built = buildAnnotatedString {
                 displayAyahs.forEachIndexed { ayahIdx, itemAyah ->
                   val cleanArabicText = itemAyah.textArabic.replace("۝", "").trim()
@@ -473,8 +494,9 @@ fun MemorizeUnlockScreen(
                     val key = "${itemAyah.id}_$wordIdx"
                     val isWaqfOnly = isStandaloneWaqfToken(word)
                     val (baseWord, trailingWaqf) = if (isWaqfOnly) "" to word else splitTrailingWaqf(word)
+                    val isHiddenWord = !isWaqfOnly && effectiveOcclusionActive && key in hiddenWordKeys && baseWord.isNotBlank()
 
-                    if (!isWaqfOnly && effectiveOcclusionActive && key in hiddenWordKeys && baseWord.isNotBlank()) {
+                    if (isHiddenWord) {
                       val slotId = "occluded_$key"
                       val measured = textMeasurer.measure(
                         text = baseWord,
@@ -521,12 +543,40 @@ fun MemorizeUnlockScreen(
                         withStyle(SpanStyle(color = palette.waqfColor)) { append(trailingWaqf) }
                       }
                     } else {
+                      val personalKey = personalWordHighlightKey(
+                        surahNumber = itemAyah.surahNumber,
+                        ayahNumberInSurah = itemAyah.ayahNumberInSurah,
+                        wordIndex = wordIdx
+                      )
+                      val personalHex = if (personalHighlightsEnabled && !isWaqfOnly) {
+                        personalWordHighlights[personalKey]
+                      } else {
+                        null
+                      }
+                      val personalColor = personalHex?.let {
+                        resolvePersonalHighlightColor(it, onDarkSurface = palette.isDark)
+                      }
+                      val startOffset = length
                       appendArabicTokenWithHighlighting(
                         rawToken = word,
                         highlightLinkingWords = highlightLinkingWords,
                         linkingColor = linkingColor,
-                        waqfColor = palette.waqfColor
+                        waqfColor = palette.waqfColor,
+                        personalHighlightColor = personalColor
                       )
+                      if (!isWaqfOnly && baseWord.isNotBlank()) {
+                        wordRanges.add(
+                          VisibleWordRange(
+                            start = startOffset,
+                            end = startOffset + baseWord.length,
+                            surahNumber = itemAyah.surahNumber,
+                            surahNameEnglish = itemAyah.surahNameEnglish,
+                            ayahNumberInSurah = itemAyah.ayahNumberInSurah,
+                            wordIndex = wordIdx,
+                            wordText = baseWord
+                          )
+                        )
+                      }
                     }
 
                     if (wordIdx < words.lastIndex) append(" ")
@@ -554,7 +604,7 @@ fun MemorizeUnlockScreen(
                   if (ayahIdx < displayAyahs.size - 1) append(" \u200F")
                 }
               }
-              built to contentMap
+              Triple(built, contentMap, wordRanges)
             }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -564,8 +614,54 @@ fun MemorizeUnlockScreen(
                 color = palette.quranText,
                 textAlign = TextAlign.Center,
                 style = arabicTextStyle,
+                onTextLayout = { layout -> textLayoutResult = layout },
                 modifier = Modifier
                   .fillMaxWidth()
+                  .pointerInput(
+                    personalHighlightsEnabled,
+                    visibleWordRanges,
+                    personalWordHighlights,
+                    personalHighlightColorHex
+                  ) {
+                    if (!personalHighlightsEnabled) return@pointerInput
+                    detectTapGestures(
+                      onLongPress = { position ->
+                        val layout = textLayoutResult ?: return@detectTapGestures
+                        val charOffset = layout.getOffsetForPosition(position)
+                        val match = visibleWordRanges.firstOrNull { charOffset in it.start until it.end }
+                          ?: visibleWordRanges.firstOrNull { charOffset == it.end }
+                          ?: return@detectTapGestures
+                        val bbox = try {
+                          layout.getBoundingBox(charOffset.coerceIn(match.start, (match.end - 1).coerceAtLeast(match.start)))
+                        } catch (_: Exception) {
+                          return@detectTapGestures
+                        }
+                        val marginPx = 12f
+                        if (position.x < bbox.left - marginPx || position.x > bbox.right + marginPx ||
+                          position.y < bbox.top - marginPx || position.y > bbox.bottom + marginPx
+                        ) {
+                          return@detectTapGestures
+                        }
+                        val key = personalWordHighlightKey(
+                          match.surahNumber,
+                          match.ayahNumberInSurah,
+                          match.wordIndex
+                        )
+                        val existingHex = personalWordHighlights[key]
+                        highlightSelectedHex = sanitizePersonalHighlightColorHex(
+                          existingHex ?: personalHighlightColorHex
+                        )
+                        highlightTarget = PersonalHighlightTarget(
+                          surahNumber = match.surahNumber,
+                          surahNameEnglish = match.surahNameEnglish,
+                          ayahNumberInSurah = match.ayahNumberInSurah,
+                          wordIndex = match.wordIndex,
+                          wordText = match.wordText,
+                          existingColorHex = existingHex
+                        )
+                      }
+                    )
+                  }
                   .testTag("ayah_arabic_text")
               )
             }
@@ -678,8 +774,11 @@ fun MemorizeUnlockScreen(
             onSelectAudioStartVerse(0)
             onReplayAudio()
           } else {
-            // Hifz / Muraja'a Repeat: increment exercise counter once without advancing
-            onRepeatClicked(false)
+            // Hifz / Muraja'a Repeat: increment exercise counter once, save, and close without advancing
+            if (!isSubmitting) {
+              isSubmitting = true
+              onRepeatClicked(true)
+            }
           }
         },
         onDoneClicked = { quality ->
@@ -740,4 +839,42 @@ fun MemorizeUnlockScreen(
       onDismiss = { showExercisesDialog = false }
     )
   }
+
+  val activeHighlightTarget = highlightTarget
+  if (activeHighlightTarget != null) {
+    PersonalHighlightDialog(
+      target = activeHighlightTarget,
+      selectedColorHex = highlightSelectedHex,
+      isDark = palette.isDark,
+      onSelectColor = { highlightSelectedHex = it },
+      onApplyHighlight = {
+        onSetPersonalWordHighlight(
+          activeHighlightTarget.surahNumber,
+          activeHighlightTarget.ayahNumberInSurah,
+          activeHighlightTarget.wordIndex,
+          highlightSelectedHex
+        )
+        highlightTarget = null
+      },
+      onRemoveHighlight = {
+        onRemovePersonalWordHighlight(
+          activeHighlightTarget.surahNumber,
+          activeHighlightTarget.ayahNumberInSurah,
+          activeHighlightTarget.wordIndex
+        )
+        highlightTarget = null
+      },
+      onDismiss = { highlightTarget = null }
+    )
+  }
 }
+
+private data class VisibleWordRange(
+  val start: Int,
+  val end: Int,
+  val surahNumber: Int,
+  val surahNameEnglish: String,
+  val ayahNumberInSurah: Int,
+  val wordIndex: Int,
+  val wordText: String
+)

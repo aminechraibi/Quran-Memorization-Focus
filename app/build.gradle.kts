@@ -19,8 +19,8 @@ android {
     applicationId = "com.aistudio.quranmemorize.hifzqk"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "1.6.3"
+    versionCode = 12
+    versionName = "1.7.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

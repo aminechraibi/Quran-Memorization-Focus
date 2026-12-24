@@ -15,6 +15,7 @@ data class LinkingWordColorOption(
 )
 
 const val DEFAULT_LINKING_WORDS_COLOR_HEX = "EF5350"
+const val DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX = "FFB74D"
 
 val LINKING_WORD_COLOR_OPTIONS = listOf(
   LinkingWordColorOption("Red", "EF5350", 0xFFEF5350L, 0xFFC62828L),
@@ -31,14 +32,33 @@ fun sanitizeLinkingColorHex(hex: String?): String {
   return if (LINKING_WORD_COLOR_OPTIONS.any { it.hex == cleaned }) cleaned else DEFAULT_LINKING_WORDS_COLOR_HEX
 }
 
+fun sanitizePersonalHighlightColorHex(hex: String?): String {
+  val cleaned = hex?.trim()?.removePrefix("#")?.uppercase() ?: return DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX
+  return if (LINKING_WORD_COLOR_OPTIONS.any { it.hex == cleaned }) cleaned else DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX
+}
+
+fun personalWordHighlightKey(surahNumber: Int, ayahNumberInSurah: Int, wordIndex: Int): String =
+  "$surahNumber:$ayahNumberInSurah:$wordIndex"
+
 fun resolveLinkingColor(hex: String?, onDarkSurface: Boolean): Color {
   val safeHex = sanitizeLinkingColorHex(hex)
   val option = LINKING_WORD_COLOR_OPTIONS.first { it.hex == safeHex }
   return Color(if (onDarkSurface) option.darkBackgroundArgb else option.lightBackgroundArgb)
 }
 
+fun resolvePersonalHighlightColor(hex: String?, onDarkSurface: Boolean): Color {
+  val safeHex = sanitizePersonalHighlightColorHex(hex)
+  val option = LINKING_WORD_COLOR_OPTIONS.first { it.hex == safeHex }
+  return Color(if (onDarkSurface) option.darkBackgroundArgb else option.lightBackgroundArgb)
+}
+
 fun linkingColorDisplayName(hex: String?): String {
   val safeHex = sanitizeLinkingColorHex(hex)
+  return LINKING_WORD_COLOR_OPTIONS.first { it.hex == safeHex }.name
+}
+
+fun personalHighlightColorDisplayName(hex: String?): String {
+  val safeHex = sanitizePersonalHighlightColorHex(hex)
   return LINKING_WORD_COLOR_OPTIONS.first { it.hex == safeHex }.name
 }
 
@@ -278,14 +298,15 @@ object QuranLinkingWordsHighlighter {
 
 /**
  * Appends [rawToken] (which may include trailing Waqf marks) into an [AnnotatedString.Builder],
- * applying [linkingColor] strictly to matched linking word/particle character ranges while
+ * applying [personalHighlightColor] (when provided) with higher priority than [linkingColor],
  * preserving the original Uthmani text and diacritics 100% unchanged.
  */
 fun AnnotatedString.Builder.appendArabicTokenWithHighlighting(
   rawToken: String,
   highlightLinkingWords: Boolean,
   linkingColor: Color,
-  waqfColor: Color? = null
+  waqfColor: Color? = null,
+  personalHighlightColor: Color? = null
 ) {
   if (isStandaloneWaqfToken(rawToken)) {
     if (waqfColor != null) {
@@ -297,7 +318,13 @@ fun AnnotatedString.Builder.appendArabicTokenWithHighlighting(
   }
 
   val (baseWord, trailingWaqf) = splitTrailingWaqf(rawToken)
-  if (!highlightLinkingWords || baseWord.isBlank()) {
+  if (baseWord.isBlank()) {
+    append(baseWord)
+  } else if (personalHighlightColor != null) {
+    withStyle(SpanStyle(color = personalHighlightColor)) {
+      append(baseWord)
+    }
+  } else if (!highlightLinkingWords) {
     append(baseWord)
   } else {
     val ranges = QuranLinkingWordsHighlighter.findHighlightRanges(baseWord)

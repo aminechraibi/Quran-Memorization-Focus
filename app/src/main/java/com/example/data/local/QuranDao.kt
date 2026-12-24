@@ -63,7 +63,7 @@ interface QuranDao {
   @Query("SELECT COUNT(*) FROM ayah_progress WHERE isCompleted = 1")
   fun getCompletedAyahsCount(): Flow<Int>
 
-  @Query("SELECT COALESCE(SUM(repetitionCount), 0) FROM ayah_progress")
+  @Query("SELECT COALESCE(SUM(totalRepetitions), 0) FROM daily_history")
   fun getTotalRepetitionsCount(): Flow<Int>
 
   /**

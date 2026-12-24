@@ -137,11 +137,15 @@ import com.example.ui.components.QuietHoursAndSessionCard
 import com.example.ui.components.SettingsSectionHeader
 import com.example.ui.components.formatSpeedLabel
 import com.example.ui.text.DEFAULT_LINKING_WORDS_COLOR_HEX
+import com.example.ui.text.DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX
 import com.example.ui.text.LINKING_WORD_COLOR_OPTIONS
 import com.example.ui.text.appendArabicTokenWithHighlighting
 import com.example.ui.text.linkingColorDisplayName
+import com.example.ui.text.personalHighlightColorDisplayName
 import com.example.ui.text.resolveLinkingColor
+import com.example.ui.text.resolvePersonalHighlightColor
 import com.example.ui.text.sanitizeLinkingColorHex
+import com.example.ui.text.sanitizePersonalHighlightColorHex
 import com.example.ui.theme.GoldDark
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.SuccessGreen
@@ -168,6 +172,8 @@ fun SettingsScreen(
   selectedAudioSpeed: Float = 1.0f,
   highlightLinkingWords: Boolean = false,
   linkingWordsColorHex: String = DEFAULT_LINKING_WORDS_COLOR_HEX,
+  personalHighlightsEnabled: Boolean = true,
+  personalHighlightColorHex: String = DEFAULT_PERSONAL_HIGHLIGHT_COLOR_HEX,
   cacheSizeFormatted: String,
   cachedCount: Int,
   downloadedSurahsCount: Int = 0,
@@ -193,6 +199,8 @@ fun SettingsScreen(
   onFontSizeChanged: (Int) -> Unit,
   onHighlightLinkingWordsChanged: (Boolean) -> Unit = {},
   onLinkingWordsColorHexChanged: (String) -> Unit = {},
+  onPersonalHighlightsEnabledChanged: (Boolean) -> Unit = {},
+  onPersonalHighlightColorHexChanged: (String) -> Unit = {},
   onShowTranslationChanged: (Boolean) -> Unit,
   onShowTransliterationChanged: (Boolean) -> Unit,
   onAutoPlayChanged: (Boolean) -> Unit,
@@ -1192,6 +1200,119 @@ fun SettingsScreen(
                   textAlign = TextAlign.Center,
                   modifier = Modifier.fillMaxWidth()
                 )
+              }
+            }
+          }
+
+          HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+          // Personal Word Highlighting (long-press any visible word)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Personal Word Highlights",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+              )
+              Text(
+                text = "Long-press any visible word to highlight it personally (overrides linking-word color).",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Switch(
+              checked = personalHighlightsEnabled,
+              onCheckedChange = onPersonalHighlightsEnabledChanged,
+              modifier = Modifier.testTag("personal_highlights_switch"),
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary
+              )
+            )
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+
+          val safePersonalHex = sanitizePersonalHighlightColorHex(personalHighlightColorHex)
+          val resolvedPersonalColor = resolvePersonalHighlightColor(safePersonalHex, onDarkPreviewSurface)
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "Default Personal Color",
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Medium,
+              color = if (personalHighlightsEnabled) {
+                MaterialTheme.colorScheme.onSurface
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              }
+            )
+            Text(
+              text = personalHighlightColorDisplayName(safePersonalHex),
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (personalHighlightsEnabled) resolvedPersonalColor else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            LINKING_WORD_COLOR_OPTIONS.forEach { option ->
+              val isSelected = safePersonalHex == option.hex
+              val swatchColor = Color(if (onDarkPreviewSurface) option.darkBackgroundArgb else option.lightBackgroundArgb)
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .size(48.dp)
+                  .clip(CircleShape)
+                  .clickable(
+                    enabled = personalHighlightsEnabled,
+                    role = Role.RadioButton,
+                    onClick = { onPersonalHighlightColorHexChanged(option.hex) }
+                  )
+                  .semantics {
+                    contentDescription = "${option.name} default personal highlight color"
+                    selected = isSelected
+                  }
+                  .testTag("personal_default_color_swatch_${option.hex}")
+              ) {
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (personalHighlightsEnabled) swatchColor else swatchColor.copy(alpha = 0.35f))
+                    .border(
+                      width = if (isSelected) 2.5.dp else 1.dp,
+                      color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                      shape = CircleShape
+                    )
+                ) {
+                  if (isSelected) {
+                    Icon(
+                      imageVector = Icons.Default.Check,
+                      contentDescription = null,
+                      tint = if (swatchColor.luminance() > 0.55f) Color.Black else Color.White,
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                }
               }
             }
           }

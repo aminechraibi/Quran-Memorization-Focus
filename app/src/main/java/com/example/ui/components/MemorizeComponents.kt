@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -96,6 +98,9 @@ import com.example.data.preferences.ThemePreferences
 import com.example.memorization.MemorizationMode
 import com.example.memorization.ReviewQuality
 import com.example.memorization.SimilarVerseFinder
+import com.example.ui.text.LINKING_WORD_COLOR_OPTIONS
+import com.example.ui.text.personalHighlightColorDisplayName
+import com.example.ui.text.sanitizePersonalHighlightColorHex
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldDark
@@ -1183,6 +1188,156 @@ fun RecallExercisesDialog(
     },
     confirmButton = {
       TextButton(onClick = onDismiss) { Text("Close") }
+    }
+  )
+}
+
+data class PersonalHighlightTarget(
+  val surahNumber: Int,
+  val surahNameEnglish: String,
+  val ayahNumberInSurah: Int,
+  val wordIndex: Int,
+  val wordText: String,
+  val existingColorHex: String?
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PersonalHighlightDialog(
+  target: PersonalHighlightTarget,
+  selectedColorHex: String,
+  isDark: Boolean,
+  onSelectColor: (String) -> Unit,
+  onApplyHighlight: () -> Unit,
+  onRemoveHighlight: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  val safeHex = sanitizePersonalHighlightColorHex(selectedColorHex)
+  val selectedOption = LINKING_WORD_COLOR_OPTIONS.first { it.hex == safeHex }
+  val previewColor = Color(if (isDark) selectedOption.darkBackgroundArgb else selectedOption.lightBackgroundArgb)
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Column {
+        Text("Highlight Word", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text(
+          text = "${target.surahNameEnglish} · ${target.ayahNumberInSurah} · Word ${target.wordIndex + 1}",
+          fontSize = 12.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Surface(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        ) {
+          CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Text(
+              text = target.wordText,
+              color = previewColor,
+              fontFamily = FontFamily.Serif,
+              fontSize = 28.sp,
+              textAlign = TextAlign.Center,
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .testTag("personal_highlight_word_preview")
+            )
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("Color", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+          Text(
+            text = personalHighlightColorDisplayName(safeHex),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = previewColor
+          )
+        }
+
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          LINKING_WORD_COLOR_OPTIONS.forEach { option ->
+            val isSelected = safeHex == option.hex
+            val swatchColor = Color(if (isDark) option.darkBackgroundArgb else option.lightBackgroundArgb)
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.RadioButton, onClick = { onSelectColor(option.hex) })
+                .semantics {
+                  contentDescription = "${option.name} personal highlight color"
+                  selected = isSelected
+                }
+                .testTag("personal_highlight_swatch_${option.hex}")
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .size(34.dp)
+                  .clip(CircleShape)
+                  .background(swatchColor)
+                  .border(
+                    width = if (isSelected) 2.5.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                    shape = CircleShape
+                  )
+              ) {
+                if (isSelected) {
+                  Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = if (swatchColor.luminance() > 0.55f) Color.Black else Color.White,
+                    modifier = Modifier.size(18.dp)
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        if (target.existingColorHex != null) {
+          OutlinedButton(
+            onClick = onRemoveHighlight,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("remove_personal_highlight_button"),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f))
+          ) {
+            Text("Remove Highlight")
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onApplyHighlight,
+        modifier = Modifier.testTag("apply_personal_highlight_button")
+      ) {
+        Text("Highlight")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Cancel") }
     }
   )
 }

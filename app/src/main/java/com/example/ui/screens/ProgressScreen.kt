@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AyahEntity
 import com.example.data.local.DailyHistoryEntity
+import com.example.memorization.DifficultyBreakdown
 import com.example.memorization.ReviewQuality
 import com.example.ui.components.OptionChip
 import com.example.ui.theme.EmeraldDark
@@ -63,12 +65,16 @@ import com.example.ui.theme.GoldLight
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.RepeatAmber
 import com.example.ui.theme.SuccessGreen
+import java.util.Locale
 
 @Composable
 fun ProgressScreen(
   completedCount: Int,
   totalRepetitions: Int,
   allAyahs: List<AyahEntity>,
+  currentStreakDays: Int = 0,
+  bestStreakDays: Int = 0,
+  difficultyBreakdown: DifficultyBreakdown = DifficultyBreakdown(),
   dueReviewAyahIds: List<Int> = emptyList(),
   bookmarkedAyahIds: Set<Int> = emptySet(),
   recentDailyHistory: List<DailyHistoryEntity> = emptyList(),
@@ -182,7 +188,7 @@ fun ProgressScreen(
           )
           Spacer(modifier = Modifier.height(8.dp))
           Text(
-            text = String.format("%.2f%% of the Holy Quran completed", progressPercent),
+            text = String.format(Locale.US, "%.2f%% of the Holy Quran completed", progressPercent),
             fontSize = 12.sp,
             color = Color.White.copy(alpha = 0.8f)
           )
@@ -224,6 +230,60 @@ fun ProgressScreen(
             Spacer(modifier = Modifier.height(4.dp))
             Text("$totalRepetitions", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text("Repetitions", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+      }
+    }
+
+    // Streak & Difficulty Summary Row
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Card(
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+          ) {
+            Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = RepeatAmber)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("${currentStreakDays}d", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("stats_current_streak"))
+            Text("Streak (Best: ${bestStreakDays}d)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+          }
+        }
+        Card(
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+          ) {
+            Text("Difficulty Ratings", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${difficultyBreakdown.againCount}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                Text("Again", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${difficultyBreakdown.hardCount}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RepeatAmber)
+                Text("Hard", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${difficultyBreakdown.masteredCount}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                Text("Good+", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            }
           }
         }
       }

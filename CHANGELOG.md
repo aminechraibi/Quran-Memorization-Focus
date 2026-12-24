@@ -5,6 +5,21 @@ All notable changes to **Quran Memorizer** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-24
+
+### Added
+- **Personal Word Highlighting**: Long-press any visible Quran word on the memorization screen to open a compact color picker dialog with **Highlight** and **Remove Highlight** actions (no permanent toolbar controls added). Defaults to **Amber** (`#FFB74D`), persists per `surah:ayah:wordIndex` in DataStore across sessions/restarts, takes priority over automatic linking-word highlighting, never reveals or attaches to hidden words, preserves Arabic shaping/diacritics/RTL/Waqf marks, renders consistently in the Surah reader, and adds an enable/disable toggle and default color picker in Settings (**Display** tab).
+- **Streak & Difficulty Statistics**: Added current/best streak calculation (`MemorizationStatsCalculator`) and difficulty rating breakdown (**Again / Hard / Good+**) to the Progress screen.
+- **Backup Schema v3**: Exports and restores `dailyHistory` and personal word highlights while remaining backward compatible with v1 and v2 backups (preserving legacy repetition totals).
+
+### Fixed
+- **Repeat Button Behavior**: Pressing **Repeat** in Hifz/Muraja'a now increments the memorization repetition counter once, saves progress, pauses audio, and closes the unlock screen without advancing or marking verses completed/reviewed.
+- **Repetition Counter Reset on Done**: Completing an ayah/passage saves its progress before advancing and initializes the next unseen ayah at `0` repetitions; in rolling multi-verse mode (`verseJumpStep < versesCount`), only the verses exiting the window are completed so the next passage's counter is not prematurely incremented.
+- **Statistics Integrity & Audit**:
+  - `Repeat` now records `1` memorization repetition per explicit press (even on multi-verse blocks) and `0` completed/reviewed ayahs.
+  - Historical `totalRepetitions` now queries `daily_history` instead of mutable `ayah_progress.repetitionCount`, so resetting an ayah's repetition counter never erases historical stats (with automatic one-time legacy backfill when `daily_history` is empty).
+  - Updated `_uiState.settings.currentAyahId` immediately inside `onDoneClicked` and deduplicated near-end-of-Quran ayah IDs (`6236`) to prevent duplicate counting.
+
 ## [1.6.3] - 2026-12-24
 
 ### Fixed

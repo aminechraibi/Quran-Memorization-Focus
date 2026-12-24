@@ -34,8 +34,14 @@ interface AyahProgressDao {
   @Query("SELECT COUNT(*) FROM ayah_progress WHERE isCompleted = 1")
   fun getCompletedCount(): Flow<Int>
 
-  @Query("SELECT COALESCE(SUM(repetitionCount), 0) FROM ayah_progress")
+  @Query("SELECT COALESCE(SUM(totalRepetitions), 0) FROM daily_history")
   fun getTotalRepetitions(): Flow<Int>
+
+  @Query("SELECT COALESCE(SUM(totalRepetitions), 0) FROM daily_history")
+  suspend fun getTotalHistoricalRepetitionsSync(): Int
+
+  @Query("SELECT COALESCE(SUM(repetitionCount), 0) FROM ayah_progress")
+  suspend fun getTotalProgressRepetitionsSync(): Int
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsert(progress: AyahProgressEntity)
@@ -49,11 +55,20 @@ interface AyahProgressDao {
   @Query("SELECT * FROM daily_history ORDER BY dateKey DESC LIMIT 30")
   fun getRecentDailyHistory(): Flow<List<DailyHistoryEntity>>
 
+  @Query("SELECT * FROM daily_history ORDER BY dateKey DESC")
+  fun getAllDailyHistory(): Flow<List<DailyHistoryEntity>>
+
+  @Query("SELECT * FROM daily_history ORDER BY dateKey DESC")
+  suspend fun getAllDailyHistorySync(): List<DailyHistoryEntity>
+
   @Query("SELECT * FROM daily_history WHERE dateKey = :dateKey")
   suspend fun getDailyHistorySync(dateKey: String): DailyHistoryEntity?
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertDailyHistory(entry: DailyHistoryEntity)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertAllDailyHistory(entries: List<DailyHistoryEntity>)
 
   @Query("DELETE FROM daily_history")
   suspend fun clearDailyHistory()

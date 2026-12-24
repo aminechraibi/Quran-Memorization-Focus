@@ -78,6 +78,15 @@ class UnlockAyahActivity : ComponentActivity() {
           similarVerses = uiState.similarVerses,
           highlightLinkingWords = uiState.highlightLinkingWords,
           linkingWordsColorHex = uiState.linkingWordsColorHex,
+          personalHighlightsEnabled = uiState.personalHighlightsEnabled,
+          personalHighlightColorHex = uiState.personalHighlightColorHex,
+          personalWordHighlights = uiState.personalWordHighlights,
+          onSetPersonalWordHighlight = { surah, ayahInSurah, wordIdx, hex ->
+            viewModel.setPersonalWordHighlight(surah, ayahInSurah, wordIdx, hex)
+          },
+          onRemovePersonalWordHighlight = { surah, ayahInSurah, wordIdx ->
+            viewModel.removePersonalWordHighlight(surah, ayahInSurah, wordIdx)
+          },
           onFontSizeChanged = { viewModel.setArabicFontSize(it) },
           onLineSpacingChanged = { viewModel.setArabicLineSpacing(it) },
           onWordHidePercentChanged = { viewModel.setWordHidePercent(it) },
