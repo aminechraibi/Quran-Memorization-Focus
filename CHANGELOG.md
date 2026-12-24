@@ -5,6 +5,11 @@ All notable changes to **Quran Memorizer** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.3] - 2026-12-24
+
+### Fixed
+- **Unlock Screen Not Appearing**: Restored reliable unlock detection in `UnlockMonitorService` by registering the system broadcast receiver with `RECEIVER_EXPORTED` (preventing Android 14+/OEM silent blocking of `ACTION_USER_PRESENT`), re-enabling `ACTION_SCREEN_ON` for devices without a lockscreen PIN/swipe or instant biometric unlock (only when unlocked), calling `ServiceCompat.startForeground` with explicit `specialUse` type on Android 14+, removing the redundant `FLAG_ACTIVITY_REORDER_TO_FRONT` flag, and adding a 3-second duplicate-broadcast debounce in `QuranRepository`.
+
 ## [1.6.2] - 2026-12-24
 
 ### Changed

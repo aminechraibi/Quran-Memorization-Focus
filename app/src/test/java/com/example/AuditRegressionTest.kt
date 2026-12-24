@@ -14,6 +14,7 @@ import com.example.data.local.QuranDatabase
 import com.example.data.local.QuranMigrations
 import com.example.data.local.UserSettingsEntity
 import com.example.data.preferences.AppThemeMode
+import com.example.data.repository.QuranRepository
 import com.example.memorization.MemorizationMode
 import com.example.memorization.QuietHoursEvaluator
 import com.example.memorization.ReviewQuality
@@ -308,5 +309,35 @@ class AuditRegressionTest {
     val result = BackupManager.parseAndValidate(json)
     assertTrue(result is BackupImportResult.Success)
     assertEquals(100, (result as BackupImportResult.Success).backup.settings.wordHidePercent)
+  }
+
+  @Test
+  fun `unlock trigger debounces duplicate broadcasts and allows next unlock`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QuranDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      db.settingsDao().saveSettings(UserSettingsEntity(unlockDisplayEnabled = true, cooldownMinutes = 0))
+      val repo = QuranRepository(
+        quranDao = db.quranDao(),
+        progressDao = db.ayahProgressDao(),
+        settingsDao = db.settingsDao(),
+        audioCacheManager = AudioCacheManager(context)
+      )
+      val baseTime = 1_700_000_000_000L
+
+      val first = repo.evaluateAndConsumeUnlockTrigger(nowMs = baseTime, minuteOfDay = 12 * 60)
+      assertTrue("First unlock must trigger", first.shouldTrigger)
+
+      val dup = repo.evaluateAndConsumeUnlockTrigger(nowMs = baseTime + 500L, minuteOfDay = 12 * 60)
+      assertFalse("Duplicate broadcast within 3s must be debounced", dup.shouldTrigger)
+      assertEquals("debounce", dup.reason)
+
+      val next = repo.evaluateAndConsumeUnlockTrigger(nowMs = baseTime + 4_000L, minuteOfDay = 12 * 60)
+      assertTrue("Unlock after debounce window must trigger when cooldown is 0", next.shouldTrigger)
+    } finally {
+      db.close()
+    }
   }
 }

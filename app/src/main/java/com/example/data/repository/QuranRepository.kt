@@ -503,12 +503,13 @@ class QuranRepository(
       ) {
         return@withLock UnlockTriggerDecision(false, "quiet_hours")
       }
-      if (settings.cooldownMinutes > 0 && settings.lastUnlockTriggeredTimestamp > 0L) {
+      if (settings.lastUnlockTriggeredTimestamp > 0L) {
         val elapsed = nowMs - settings.lastUnlockTriggeredTimestamp
-        val cooldownMillis = settings.cooldownMinutes * 60_000L
+        val minIntervalMillis = maxOf(settings.cooldownMinutes * 60_000L, 3_000L)
         // Guard against clock jumping backwards (elapsed < 0 means allow trigger and reset timestamp)
-        if (elapsed in 0 until cooldownMillis) {
-          return@withLock UnlockTriggerDecision(false, "cooldown")
+        if (elapsed in 0 until minIntervalMillis) {
+          val reason = if (settings.cooldownMinutes > 0 && elapsed >= 3_000L) "cooldown" else "debounce"
+          return@withLock UnlockTriggerDecision(false, reason)
         }
       }
 

@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -8,10 +9,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.QuranApplication
@@ -33,8 +37,17 @@ class UnlockMonitorService : Service() {
 
   private val unlockReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
-      if (intent?.action == Intent.ACTION_USER_PRESENT) {
-        handleDeviceUnlock()
+      when (intent?.action) {
+        Intent.ACTION_USER_PRESENT -> handleDeviceUnlock(source = "USER_PRESENT")
+        Intent.ACTION_SCREEN_ON -> {
+          // Handle devices without a lockscreen PIN/swipe (or instant biometric unlock)
+          // where ACTION_USER_PRESENT may not fire reliably.
+          val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+          val isLocked = km?.isKeyguardLocked ?: true
+          if (!isLocked) {
+            handleDeviceUnlock(source = "SCREEN_ON_UNLOCKED")
+          }
+        }
       }
     }
   }
@@ -42,21 +55,48 @@ class UnlockMonitorService : Service() {
   override fun onCreate() {
     super.onCreate()
     repository = (application as QuranApplication).repository
+    startMonitorForeground()
+    ensureReceiverRegistered()
+  }
 
-    // Only listen for ACTION_USER_PRESENT to avoid unnecessary wakeups on SCREEN_ON
-    val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
-    ContextCompat.registerReceiver(
-      this,
-      unlockReceiver,
-      filter,
-      ContextCompat.RECEIVER_NOT_EXPORTED
-    )
-    isReceiverRegistered = true
+  private fun startMonitorForeground() {
+    val notification = buildMonitorNotification("Ready for next unlock")
+    try {
+      val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+      } else {
+        0
+      }
+      ServiceCompat.startForeground(this, NOTIFICATION_ID_MONITOR, notification, serviceType)
+    } catch (e: Exception) {
+      AppLogger.warn("UnlockMonitorService", "Failed starting foreground monitor service", e)
+    }
+  }
 
-    startForeground(NOTIFICATION_ID_MONITOR, buildMonitorNotification("Ready for next unlock"))
+  private fun ensureReceiverRegistered() {
+    if (isReceiverRegistered) return
+    val filter = IntentFilter().apply {
+      addAction(Intent.ACTION_USER_PRESENT)
+      addAction(Intent.ACTION_SCREEN_ON)
+    }
+    try {
+      // ACTION_USER_PRESENT and ACTION_SCREEN_ON are protected system broadcasts;
+      // RECEIVER_EXPORTED is required on some Android 14+/OEM builds to reliably receive them.
+      ContextCompat.registerReceiver(
+        this,
+        unlockReceiver,
+        filter,
+        ContextCompat.RECEIVER_EXPORTED
+      )
+      isReceiverRegistered = true
+      Log.d(TAG, "Unlock broadcast receiver registered (EXPORTED)")
+    } catch (e: Exception) {
+      AppLogger.warn("UnlockMonitorService", "Failed registering unlock receiver", e)
+    }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    ensureReceiverRegistered()
     when (intent?.action) {
       ACTION_SNOOZE_30M -> {
         serviceScope.launch {
@@ -85,10 +125,11 @@ class UnlockMonitorService : Service() {
     return START_STICKY
   }
 
-  private fun handleDeviceUnlock() {
+  private fun handleDeviceUnlock(source: String) {
     serviceScope.launch {
       val decision = repository.evaluateAndConsumeUnlockTrigger()
       if (!decision.shouldTrigger) {
+        Log.d(TAG, "Unlock ($source) skipped: ${decision.reason}")
         return@launch
       }
 
@@ -104,23 +145,23 @@ class UnlockMonitorService : Service() {
         addFlags(
           Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_CLEAR_TOP or
-            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
         )
       }
 
       var directStarted = false
-      // Only attempt direct background launch when overlay permission is granted or on pre-Q
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || canDrawOverlays) {
         try {
           startActivity(unlockIntent)
           directStarted = true
+          Log.d(TAG, "Launched UnlockAyahActivity from $source")
         } catch (e: Exception) {
-          AppLogger.warn("UnlockMonitorService", "Direct launch blocked; posting notification fallback", e)
+          AppLogger.warn("UnlockMonitorService", "Direct launch blocked ($source); posting notification fallback", e)
         }
       }
 
       if (!directStarted) {
+        Log.d(TAG, "Posting full-screen notification fallback from $source (overlay=$canDrawOverlays)")
         postFullScreenNotification(surahLabel)
       }
     }
@@ -215,6 +256,7 @@ class UnlockMonitorService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   companion object {
+    private const val TAG = "UnlockMonitorService"
     const val NOTIFICATION_ID_MONITOR = 1001
     const val NOTIFICATION_ID_ALERT = 1002
     const val ACTION_SNOOZE_30M = "com.example.action.SNOOZE_30M"
