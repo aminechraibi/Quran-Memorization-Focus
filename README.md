@@ -8,6 +8,12 @@
 
 **Quran Memorizer** is an offline-first Android Hifz memorization app built with Kotlin, Jetpack Compose, and Material 3. It turns everyday phone unlocks into focused, distraction-free Quran revision moments with authentic Uthmani script, random word occlusion practice, multi-verse blocks, configurable jump stride, and verse-level audio recitation controls.
 
+## Screenshots
+
+| Memorize Screen | Settings — General | Settings — Display | Settings — Audio |
+| :---: | :---: | :---: | :---: |
+| <img src="public/assets/aistudio/screenshot_1_4180789e.png" alt="Memorize unlock screen showing Al-Baqarah 3-5 with Hifz mode, word hiding, audio bar, and Repeat/Done actions" width="220" /> | <img src="public/assets/aistudio/screenshot_2_4711d912.png" alt="Settings General tab with unlock test, cooldown interval, and default unlock mode" width="220" /> | <img src="public/assets/aistudio/screenshot_3_18f0328a.png" alt="Settings Display tab with app theme, verses shown together, and progression jump step" width="220" /> | <img src="public/assets/aistudio/screenshot_4_7e0ae312.png" alt="Settings Audio tab with reciter, playback speed, target repetitions, and recitation pauses" width="220" /> |
+
 ## Key Features
 
 - **Dedicated Unlock Memorization Screen**: Opens cleanly above the lock screen/unlock event (configurable cooldown: Every unlock, 1 min, 5 min, 15 min, 30 min, 1 hour) and lets you mark **Done** or **Repeat** and dismiss without launching into the full app.
